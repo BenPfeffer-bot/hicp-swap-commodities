@@ -1,0 +1,93 @@
+"""Tests L1 — point mort DE 5y/10y (`data/processed/breakeven.parquet`)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src import breakeven as B
+
+
+@pytest.fixture(scope="module")
+def be() -> pd.DataFrame:
+    assert B.PROCESSED.exists(), "lancer `uv run python -m src.breakeven build`"
+    return pd.read_parquet(B.PROCESSED)
+
+
+@pytest.fixture(scope="module")
+def quotes() -> pd.DataFrame:
+    lk = pd.read_parquet(B.RAW_FILES["linkers"])
+    return lk[lk["item"] == "KCP"][["date", "isin"]]
+
+
+def test_columns(be):
+    required = {"date", "tenor", "be_zc", "n_bonds", "flag_interp", "issuer", "bracket_gap_y"}
+    assert required <= set(be.columns)
+    assert set(be["tenor"]) == {"5y", "10y"}
+    assert set(be["issuer"]) == {"DE"}
+
+
+def test_no_duplicates(be):
+    assert not be.duplicated(["date", "tenor", "issuer"]).any()
+
+
+def test_range(be):
+    v = be["be_zc"].dropna()
+    assert len(v) > 4000
+    assert v.between(-1.0, 5.0).all(), (v.min(), v.max())
+
+
+def test_2022_above_2019_10y(be):
+    g = be[be["tenor"] == "10y"].set_index("date")["be_zc"]
+    assert g.loc["2022"].mean() > g.loc["2019"].mean()
+
+
+def test_values_only_on_bracketed_days(be, quotes):
+    """Recalcul indépendant depuis les cotations brutes : chaque valeur a un titre coté de durée
+    résiduelle < T et un > T ce jour-là ; aucune valeur avant le début de cible ; NaN => pas interpolé."""
+    by_date = quotes.groupby("date")["isin"].apply(list).to_dict()
+    has = be.dropna(subset=["be_zc"])
+    for r in has.itertuples(index=False):
+        T = int(r.tenor[:-1])
+        assert r.date >= pd.Timestamp(B.L1_TENORS[T])
+        resid = [(pd.Timestamp(B.BONDS[i]["maturity"]) - r.date).days / 365.25 for i in by_date.get(r.date, [])]
+        assert any(x < T for x in resid) and any(x > T for x in resid), (r.date, r.tenor)
+        assert r.flag_interp and r.n_bonds >= 2 and r.bracket_gap_y > 0
+    assert not be.loc[be["be_zc"].isna(), "flag_interp"].any()
+
+
+def test_coverage_since_target_start(be):
+    for T, start in B.L1_TENORS.items():
+        g = be[(be["tenor"] == f"{T}y") & (be["date"] >= start)]
+        assert g["be_zc"].notna().mean() > 0.95, T
+
+
+def test_hicp_known_month_has_no_lookahead():
+    """Le mois m n'est utilisé qu'à partir du 1er jour de m+2 (HICP final publié avant)."""
+    for d in pd.bdate_range("2015-01-01", "2026-11-27", freq="7D"):
+        m = B.last_known_month(d)
+        assert m + pd.DateOffset(months=2) <= d
+
+
+def test_coupons_match_bundesbank_yields():
+    """Rendement ISMA recalculé depuis le prix clean ≈ rendement publié (REN) : valide coupons et convention."""
+    lk = pd.read_parquet(B.RAW_FILES["linkers"])
+    qc = B.quote_consistency(lk)
+    assert (qc.groupby("isin")["err_bp"].apply(lambda e: e.abs().median()) < 0.5).all()
+    assert qc["ok"].mean() > 0.995
+
+
+def test_no_value_built_from_inconsistent_quotes(be):
+    qc = pd.read_parquet(B.REPORT_DIR / "quote_consistency.parquet")
+    bad = set(map(tuple, qc.loc[~qc["ok"], ["date", "isin"]].itertuples(index=False)))
+    used = be.dropna(subset=["be_zc"])
+    for col in ("isin_lo", "isin_hi"):
+        assert not any((d, i) in bad for d, i in zip(used["date"], used[col]))
+
+
+def test_svensson_zero_function():
+    """Courbe plate : z(m) = B0 + B1 quand m -> 0 et B0 à l'infini."""
+    p = np.array([2.0, -1.0, 0.0, 0.0, 1.5, 5.0])
+    assert abs(B.svensson(p, np.array([1e-6]))[0] - 1.0) < 1e-4
+    assert abs(B.svensson(p, np.array([500.0]))[0] - 2.0) < 1e-2
