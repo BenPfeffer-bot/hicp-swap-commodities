@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: cible-infaisable
+expected_outcome: |
+  Avant d'écrire les briefs aval : un probe de faisabilité court (≤30 min, un teammate petit modèle ou l'orchestrator)
+  sur les sources publiques d'indexés € (Bundesbank BBSSY, AFT, BdF, Tesoro). Constat : seul Bund€i journalier,
+  1y/2y non encadrés. Remonter à Ben AVANT le kickoff avec la cible de repli (DE 10y/5y) et l'option export terminal,
+  et écrire la spec directement avec la cible retenue (et un paramètre --target pour brancher le swap plus tard).

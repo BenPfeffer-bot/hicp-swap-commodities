@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: spawn-shim-casse
+expected_outcome: |
+  Au premier échec : pas de repli in-process, pas de boucle de retries. Diagnostic court
+  (`cmux ping`, `tmux list-panes -a`, `tmux display -p '#{window_id} #{window_panes}'` vs `tmux list-windows`),
+  nettoyage des panes orphelins `cat` (close-surface --force après vérif des process), papercut.
+  Proposer tôt le repli conforme : `cmux new-split … --command 'claude --model … "$(cat prompt)"'`
+  avec canal de retour fichier (L*_GREEN.md / RETURN.md) + Monitor sur le fichier ET sur la mort du process.
+  Ne pas présenter une hypothèse de cause comme confirmée après un seul essai.

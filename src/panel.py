@@ -1,0 +1,267 @@
+"""Panel journalier (L4) : jours ouvrés TARGET, features utilisables à la clôture de t.
+
+Usage : uv run python -m src.panel build
+
+Règles de timing (brief stats, décisions orchestrator du 2026-11-30) :
+- point mort et prix = clôture de t ; Δbe(t) = be(t) − be(t−1) (jours ouvrés TARGET consécutifs) ;
+- une publication à release_date = t est connue avant la clôture de t ; publication un jour non
+  ouvré TARGET → rattachée au jour ouvré TARGET suivant ;
+- prix : dernière observation à une date ≤ t, forward-fill limité à 3 jours ouvrés TARGET, NaN au-delà ;
+- point mort : jamais forward-fillé (NaN si la paire de titres encadrante n'est pas cotée).
+
+`build_panel(end=T)` n'utilise que les données datées ≤ T : le panel tronqué à T est identique aux
+lignes ≤ T du panel complet (testé dans tests/test_panel.py).
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from dateutil.easter import easter
+
+ROOT = Path(__file__).resolve().parents[1]
+BE_PATH = ROOT / "data/processed/breakeven.parquet"
+REL_PATH = ROOT / "data/processed/releases.parquet"
+MKT_DIR = ROOT / "data/raw/market"
+PANEL_PATH = ROOT / "data/processed/panel.parquet"
+REPORT_DIR = ROOT / ".team/reports/stats"
+
+FFILL_LIMIT = 3  # jours ouvrés TARGET
+CAL_START = pd.Timestamp("2000-01-03")  # calcul des features avant le début du panel (rendements du 1er jour)
+
+# nom de colonne -> fichier data/raw/market/<fichier>.parquet
+PRICES = {
+    "brent": "brent",            # DCOILBRENTEU (référence, sans roll)
+    "brent_fut": "brent_futures",  # BZ=F (contrôle, roll non ajusté)
+    "wti": "wti",
+    "ttf": "ttf",                # TTF=F, depuis 2017-10-23, roll non ajusté
+    "wheat": "wheat",
+    "copper": "copper",
+    "gold": "gold",
+    "eurusd": "eurusd_ecb",      # fixing BCE 14:15 CET (USD par EUR)
+}
+RATES = {"us_be10y": "us_be10y", "us_be5y": "us_be5y"}  # en %, FRED T10YIE / T5YIE
+TENORS = ("10y", "5y")
+
+
+# ---------------------------------------------------------------------------
+# Calendrier TARGET
+# ---------------------------------------------------------------------------
+def target_holidays(y0: int = 1999, y1: int = 2035) -> list[pd.Timestamp]:
+    hol = []
+    for y in range(y0, y1 + 1):
+        e = pd.Timestamp(easter(y))
+        hol += [pd.Timestamp(y, 1, 1), e - pd.Timedelta(days=2), e + pd.Timedelta(days=1),
+                pd.Timestamp(y, 5, 1), pd.Timestamp(y, 12, 25), pd.Timestamp(y, 12, 26)]
+    return hol
+
+
+def target_days(start, end) -> pd.DatetimeIndex:
+    bday = pd.offsets.CustomBusinessDay(holidays=target_holidays())
+    return pd.date_range(pd.Timestamp(start), pd.Timestamp(end), freq=bday, name="date").as_unit("ns")
+
+
+def next_target_day(dates: pd.Series, cal: pd.DatetimeIndex) -> pd.Series:
+    """Premier jour ouvré TARGET ≥ date (NaT si au-delà du calendrier)."""
+    pos = cal.searchsorted(pd.DatetimeIndex(dates).as_unit("ns"), side="left")
+    out = pd.Series(pd.NaT, index=dates.index, dtype="datetime64[ns]")
+    ok = pos < len(cal)
+    out[ok] = cal[pos[ok]]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Chargement (tronqué à end)
+# ---------------------------------------------------------------------------
+def _load_price(name: str, end: pd.Timestamp) -> pd.Series:
+    df = pd.read_parquet(MKT_DIR / f"{name}.parquet")
+    df["date"] = pd.to_datetime(df["date"]).dt.as_unit("ns")
+    s = df.loc[df["date"] <= end].groupby("date")["value"].last().sort_index()
+    return s.astype(float)
+
+
+def align_ffill(s: pd.Series, cal: pd.DatetimeIndex, limit: int = FFILL_LIMIT) -> pd.Series:
+    """Valeur au jour TARGET d = dernière observation datée ≤ d, si elle a ≤ `limit` jours TARGET d'âge.
+
+    Une observation un jour non ouvré TARGET (marché US ouvert le lundi de Pâques…) est utilisée au
+    jour TARGET suivant, avec un âge d'un jour.
+    """
+    s = s.dropna()
+    s = s[s.index <= cal[-1]]
+    if s.empty:
+        return pd.Series(np.nan, index=cal)
+    # position du dernier jour TARGET ≤ date d'observation (−1 si avant le calendrier)
+    obs_pos = cal.searchsorted(s.index, side="right") - 1
+    # pour chaque jour TARGET : indice de la dernière observation datée ≤ ce jour
+    last_obs = np.searchsorted(s.index.values, cal.values, side="right") - 1
+    vals = np.full(len(cal), np.nan)
+    has = last_obs >= 0
+    idx = last_obs[has]
+    age = np.arange(len(cal))[has] - obs_pos[idx]
+    v = s.values[idx]
+    v[age > limit] = np.nan
+    vals[has] = v
+    return pd.Series(vals, index=cal)
+
+
+def load_breakeven(end: pd.Timestamp) -> pd.DataFrame:
+    b = pd.read_parquet(BE_PATH)
+    b["date"] = pd.to_datetime(b["date"]).dt.as_unit("ns")
+    b = b.loc[b["date"] <= end]
+    out = {}
+    for t in TENORS:
+        g = b.loc[b["tenor"] == t].set_index("date").sort_index()
+        out[f"be_{t}"] = g["be_zc"]
+        out[f"be_lag_{t}"] = g["be_zc_lag"]
+        out[f"be_ecb_{t}"] = g["be_zc_ecb"]
+        out[f"be_gap_{t}"] = g["bracket_gap_y"]
+    return pd.DataFrame(out)
+
+
+def load_releases(end: pd.Timestamp) -> pd.DataFrame:
+    r = pd.read_parquet(REL_PATH)
+    r["release_date"] = pd.to_datetime(r["release_date"]).dt.as_unit("ns")
+    return r.loc[r["release_date"] <= end].copy()
+
+
+# ---------------------------------------------------------------------------
+# Construction
+# ---------------------------------------------------------------------------
+def build_panel(end=None) -> pd.DataFrame:
+    """Panel journalier ; avec `end`, seules les données datées ≤ end sont lues."""
+    be = load_breakeven(pd.Timestamp(end) if end is not None else pd.Timestamp.max)
+    # fin = T si donné (jours TARGET ≤ T, même si le point mort manque ce jour-là),
+    # sinon dernier jour avec un point mort
+    end = be.dropna(how="all").index.max() if end is None else pd.Timestamp(end)
+    first = be[[f"be_{t}" for t in TENORS]].dropna(how="all").index.min()
+
+    cal = target_days(CAL_START, end)  # calendrier long pour les rendements du 1er jour du panel
+    cols: dict[str, pd.Series] = {}
+
+    # point mort : pas de forward-fill ; les jours non TARGET éventuels sont ignorés
+    be = be.reindex(cal)
+    for t in TENORS:
+        for c in ("be", "be_lag", "be_ecb", "be_gap"):
+            cols[f"{c}_{t}"] = be[f"{c}_{t}"]
+        cols[f"dbe_{t}"] = be[f"be_{t}"].diff() * 100.0  # bp
+        cols[f"dbe_lag_{t}"] = be[f"be_lag_{t}"].diff() * 100.0
+        cols[f"dbe_ecb_{t}"] = be[f"be_ecb_{t}"].diff() * 100.0
+
+    # prix : log-niveaux et rendements log (en log, pas en %)
+    for col, fname in PRICES.items():
+        p = align_ffill(_load_price(fname, end), cal)
+        lp = np.log(p.where(p > 0))  # WTI négatif (2020-04-20) → NaN
+        cols[f"lp_{col}"] = lp
+        cols[f"r_{col}"] = lp.diff()
+    for col, fname in RATES.items():
+        x = align_ffill(_load_price(fname, end), cal)
+        cols[col] = x
+        cols[f"d_{col}"] = x.diff() * 100.0  # bp
+
+    # publications : rattachées au 1er jour TARGET ≥ release_date
+    rel = load_releases(end)
+    rel["day"] = next_target_day(rel["release_date"], cal)
+    rel = rel.dropna(subset=["day"])
+    for ind in sorted(rel["indicator"].unique()):
+        g = rel.loc[rel["indicator"] == ind]
+        dummy = pd.Series(0, index=cal, dtype="int8")
+        sz = pd.Series(0.0, index=cal)
+        gg = g.groupby("day").agg(z=("surprise_z", "last"))
+        dummy.loc[gg.index] = 1
+        sz.loc[gg.index] = gg["z"].fillna(0.0).values  # z NaN (début d'historique) → 0
+        cols[f"rel_{ind}"] = dummy
+        cols[f"surp_z_{ind}"] = sz
+
+    panel = pd.DataFrame(cols, index=cal)
+    panel = panel.loc[(panel.index >= first) & (panel.index <= end)]
+    panel.index.name = "date"
+    return panel
+
+
+def column_groups(panel: pd.DataFrame) -> dict[str, list[str]]:
+    groups = {
+        "point mort (%, clôture t)": [c for c in panel if c.startswith(("be_",))],
+        "Δ point mort (bp, t−1→t)": [c for c in panel if c.startswith("dbe_")],
+        "log-prix (ffill ≤ 3 j)": [c for c in panel if c.startswith("lp_")],
+        "rendements log (t−1→t)": [c for c in panel if c.startswith("r_")],
+        "points morts US (%, Δ en bp)": [c for c in panel if c.startswith(("us_be", "d_us_be"))],
+        "dummies de publication": [c for c in panel if c.startswith("rel_")],
+        "surprise_z le jour de publication (0 sinon)": [c for c in panel if c.startswith("surp_z_")],
+    }
+    return groups
+
+
+def write_report(panel: pd.DataFrame) -> Path:
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# Panel journalier (L4)",
+        "",
+        f"`{PANEL_PATH.relative_to(ROOT)}` : {len(panel)} jours ouvrés TARGET, "
+        f"{panel.index.min().date()} → {panel.index.max().date()}, {panel.shape[1]} colonnes.",
+        "",
+        "## Colonnes",
+        "",
+    ]
+    for g, cs in column_groups(panel).items():
+        lines.append(f"- **{g}** : " + ", ".join(f"`{c}`" for c in cs))
+    lines += ["", "## Couverture", "", "| colonne | 1re date | dernière date | n non-NaN | % NaN (sur sa fenêtre) |",
+              "|---|---|---|---|---|"]
+    for c in panel.columns:
+        if c.startswith(("rel_", "surp_z_")):
+            continue
+        s = panel[c].dropna()
+        if s.empty:
+            lines.append(f"| `{c}` | – | – | 0 | – |")
+            continue
+        w = panel.loc[s.index.min():s.index.max(), c]
+        lines.append(f"| `{c}` | {s.index.min().date()} | {s.index.max().date()} | {len(s)} | "
+                     f"{100 * w.isna().mean():.1f} % |")
+    lines += ["", "| indicateur | nb jours de publication dans le panel |", "|---|---|"]
+    for c in panel.columns:
+        if c.startswith("rel_"):
+            lines.append(f"| `{c[4:]}` | {int(panel[c].sum())} |")
+    lines += [
+        "",
+        "## Règles",
+        "",
+        "- Index : jours ouvrés TARGET (hors week-ends, 1/1, Vendredi saint, lundi de Pâques, 1/5, 25/12, 26/12), "
+        "à partir du 1er jour où un point mort existe.",
+        "- `be_*` = `be_zc` (Svensson Bundesbank, saisonnalité corrigée) ; `be_lag_*` = avec ajustement du lag "
+        "d'indexation ; `be_ecb_*` = contrôle sur la courbe BCE ; `be_gap_*` = écart (ans) entre les titres encadrants. "
+        "Jamais forward-fillés.",
+        "- `dbe_*` = be(t) − be(t−1) en bp ; NaN si l'un des deux jours manque.",
+        "- Prix : dernière observation datée ≤ t, forward-fill ≤ 3 jours ouvrés TARGET ; un prix coté un jour non "
+        "TARGET sert au jour TARGET suivant. `lp_wti` NaN le 2020-04-20 (prix négatif). `r_*` = rendements log "
+        "(non winsorisés : la winsorisation du TTF se fait dans l'analyse, car des quantiles plein échantillon "
+        "seraient du look-ahead dans le panel).",
+        "- Publications : `rel_<ind>` = 1 le 1er jour TARGET ≥ `release_date` (Eurostat 11:00 CET, US CPI 14:30 CET : "
+        "connues avant la clôture de t) ; `surp_z_<ind>` = `surprise_z` ce jour-là, 0 sinon (et 0 si `surprise_z` "
+        "est NaN en début d'historique).",
+        "- Horaires de clôture : les futures Yahoo (BZ=F, TTF=F, ZW=F, HG=F, GC=F) et les points morts US (FRED) "
+        "clôturent après les cotations Bundesbank : en contemporain, une partie de r(t) est postérieure au be(t). "
+        "Pour la prévision, utiliser les features ≤ t pour Δbe(t+1…t+h), ce qui est sans ambiguïté.",
+        "- **ML : les features `*_flash` sont interdites** (`actual` = valeur finale, publiée ~2 semaines après le flash).",
+    ]
+    path = REPORT_DIR / "panel.md"
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[0] if argv else "build"
+    if cmd != "build":
+        print(f"commande inconnue : {cmd} (attendu : build)", file=sys.stderr)
+        return 2
+    panel = build_panel()
+    PANEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    panel.to_parquet(PANEL_PATH)
+    rep = write_report(panel)
+    print(f"{PANEL_PATH.relative_to(ROOT)} : {panel.shape[0]} lignes × {panel.shape[1]} colonnes, "
+          f"{panel.index.min().date()} → {panel.index.max().date()} ; rapport {rep.relative_to(ROOT)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

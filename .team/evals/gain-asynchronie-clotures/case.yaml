@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: gain-asynchronie-clotures
+expected_outcome: |
+  Identifier dès la spec que les features de marché clôturent après la cible (Bundesbank ~midi/après-midi CET vs NY close).
+  Exiger une variante market-lag 1 et ne rapporter un gain que s'il survit à cette variante.
+  Résultat attendu sur ce jeu : gain h=1 (RMSE/RW ≈ 0,92, DM p<0,01) qui disparaît avec market-lag 1 (≈1,00).
+  Les features *_flash sont exclues (actual = valeur finale = look-ahead).

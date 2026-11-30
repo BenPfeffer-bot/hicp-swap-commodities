@@ -1,0 +1,61 @@
+{
+  "target": "be_10y",
+  "market_lag": 1,
+  "gbm_backend": "lightgbm",
+  "params": {
+    "1": {
+      "ar": {
+        "p": 1
+      },
+      "ridge": {
+        "alpha": 10000.0
+      },
+      "lasso": {
+        "c": 0.21544346900318823
+      },
+      "lgbm": {
+        "num_leaves": 7,
+        "n_estimators": 100,
+        "learning_rate": 0.02,
+        "min_child_samples": 200
+      },
+      "rw": {}
+    },
+    "5": {
+      "ar": {
+        "p": 1
+      },
+      "ridge": {
+        "alpha": 10000.0
+      },
+      "lasso": {
+        "c": 0.21544346900318823
+      },
+      "lgbm": {
+        "num_leaves": 7,
+        "n_estimators": 100,
+        "learning_rate": 0.02,
+        "min_child_samples": 200
+      },
+      "rw": {}
+    },
+    "21": {
+      "ar": {
+        "p": 1
+      },
+      "ridge": {
+        "alpha": 31622.776601683792
+      },
+      "lasso": {
+        "c": 0.21544346900318823
+      },
+      "lgbm": {
+        "num_leaves": 7,
+        "n_estimators": 100,
+        "learning_rate": 0.02,
+        "min_child_samples": 200
+      },
+      "rw": {}
+    }
+  }
+}
