@@ -1,0 +1,132 @@
+"""Tests L8 — point mort `be_ns` tiré d'une courbe réelle Nelson-Siegel ajustée chaque jour."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src import breakeven as B
+
+LAM = 3.0
+
+
+def _synthetic_bonds(beta, lam, d=pd.Timestamp("2021-06-15"), lam2=None):
+    """Titres construits à partir d'une courbe NS connue : prix sale = Σ CF exp(-r(t) t)."""
+    lns = pd.Series(0.0, index=range(1, 13))  # pas de saisonnalité
+    bonds = []
+    for isin in B.BONDS:
+        if (pd.Timestamp(B.BONDS[isin]["maturity"]) - B._settle(d)).days < 180:
+            continue
+        s = B._settle(d)
+        t, cf, ai, _ = B._bond_cf(isin, s)
+        dirty = float((cf * np.exp(-B.ns_zero(beta, t, lam, lam2) / 100 * t)).sum())
+        bonds.append(B.real_bond_inputs(isin, d, dirty - ai, lns))
+    return bonds
+
+
+@pytest.mark.parametrize("weights", ["inv_dur", "equal"])
+def test_recovers_known_ns_curve(weights):
+    beta = np.array([1.5, -2.5, 1.0])
+    bonds = _synthetic_bonds(beta, LAM)
+    assert len(bonds) == 5
+    fit = B.fit_ns_day(bonds, LAM, weights=weights)
+    m = np.linspace(min(b["t"][-1] for b in bonds), max(b["t"][-1] for b in bonds), 50)
+    err_bp = np.abs(B.ns_zero(fit["beta"], m, LAM) - B.ns_zero(beta, m, LAM)) * 100
+    assert err_bp.max() < 1.0, err_bp.max()
+    assert fit["rmse_bp"] < 0.01
+
+
+def test_recovers_with_three_bonds():
+    beta = np.array([0.5, -1.0, 2.0])
+    bonds = _synthetic_bonds(beta, LAM)[-3:]
+    fit = B.fit_ns_day(bonds, LAM)
+    for b in bonds:
+        assert abs(B.ns_zero(fit["beta"], b["t"][-1], LAM)[0] - B.ns_zero(beta, b["t"][-1], LAM)[0]) * 100 < 1.0
+
+
+def test_fit_uses_only_that_days_quotes():
+    """L'ajustement d'un jour est une fonction des seules cotations de ce jour : changer les
+    cotations des autres jours (ou l'ordre de calcul) ne change rien."""
+    beta = np.array([1.0, -1.5, 0.5])
+    d1, d2 = pd.Timestamp("2021-06-15"), pd.Timestamp("2021-06-16")
+    days = {d1: _synthetic_bonds(beta, LAM, d1), d2: _synthetic_bonds(beta, LAM, d2)}
+    ref = B.ns_curves(days, LAM, None).set_index("date")
+    shocked = {d1: days[d1], d2: _synthetic_bonds(beta + np.array([1.0, 0.5, -0.5]), LAM, d2)}
+    alt = B.ns_curves({d2: shocked[d2], d1: shocked[d1]}, LAM, None).set_index("date")
+    np.testing.assert_allclose(ref.loc[d1, "beta"], alt.loc[d1, "beta"], atol=1e-12)
+    assert not np.allclose(ref.loc[d2, "beta"], alt.loc[d2, "beta"])
+    alone = B.ns_curves({d1: days[d1]}, LAM, None).set_index("date")
+    np.testing.assert_allclose(ref.loc[d1, "beta"], alone.loc[d1, "beta"], atol=1e-12)
+
+
+def _fits_row(d, m_min, m_max, n=3, rmse=0.5):
+    return pd.DataFrame([{"date": d, "n": n, "model": "NS", "beta": [1.0, -1.0, 0.5], "lam": LAM,
+                          "lam2": np.nan, "rmse_bp": rmse, "m_min": m_min, "m_max": m_max, "lag_y": 0.005,
+                          "isins": ""}])
+
+
+def _curves(d):
+    sv = pd.DataFrame([[2.0, -1.0, 0.0, 0.0, 1.5, 5.0]], columns=B.SV_COLS, index=[d])
+    return sv, sv
+
+
+def test_nan_outside_quoted_maturities():
+    d = pd.Timestamp("2025-06-02")
+    bbk, ecb = _curves(d)
+    out = B.ns_breakeven(_fits_row(d, 4.9, 9.5), bbk, ecb, pd.DatetimeIndex([d])).set_index("tenor")
+    assert np.isfinite(out.loc["5y", "be_ns"]) and np.isfinite(out.loc["5y", "be_ns_ecb"])
+    assert np.isnan(out.loc["10y", "be_ns"]) and np.isnan(out.loc["10y", "be_ns_ecb"])  # 10 > m_max : pas d'extrapolation
+    out = B.ns_breakeven(_fits_row(d, 5.2, 20.0), bbk, ecb, pd.DatetimeIndex([d])).set_index("tenor")
+    assert np.isnan(out.loc["5y", "be_ns"]) and np.isfinite(out.loc["10y", "be_ns"])  # 5 < m_min
+
+
+def test_nan_when_too_few_bonds_or_bad_fit():
+    d = pd.Timestamp("2025-06-02")
+    bbk, ecb = _curves(d)
+    few = _fits_row(d, 4.0, 20.0, n=2)
+    few["model"] = None
+    out = B.ns_breakeven(few, bbk, ecb, pd.DatetimeIndex([d]))
+    assert out["be_ns"].isna().all() and (out["ns_n_bonds"] == 2).all()
+    bad = _fits_row(d, 4.0, 20.0, rmse=B.NS_RMSE_MAX_BP + 1)
+    assert B.ns_breakeven(bad, bbk, ecb, pd.DatetimeIndex([d]))["be_ns"].isna().all()
+
+
+def test_fisher_exact():
+    d = pd.Timestamp("2025-06-02")
+    bbk, ecb = _curves(d)
+    fr = _fits_row(d, 4.0, 20.0)
+    out = B.ns_breakeven(fr, bbk, ecb, pd.DatetimeIndex([d])).set_index("tenor")
+    zn = B.svensson(bbk.loc[d].to_numpy(), np.array([10.0]))[0]
+    zr = B.ns_zero(fr.loc[0, "beta"], 10.0 - 0.005, LAM)[0]
+    assert abs(out.loc["10y", "be_ns"] - np.expm1((zn - zr) / 100) * 100) < 1e-12
+
+
+# ---------------------------------------------------------------- sur le fichier produit
+@pytest.fixture(scope="module")
+def be() -> pd.DataFrame:
+    assert B.PROCESSED.exists(), "lancer `uv run python -m src.breakeven build`"
+    return pd.read_parquet(B.PROCESSED)
+
+
+def test_ns_columns_present(be):
+    assert set(B.NS_COLS) <= set(be.columns)
+    assert be["be_ns"].notna().sum() > 3000
+
+
+def test_ns_nan_rules_on_file(be):
+    has = be.dropna(subset=["be_ns"])
+    assert (has["ns_n_bonds"] >= B.NS_MIN_BONDS).all()
+    assert (has["ns_rmse_bp"] <= B.NS_RMSE_MAX_BP).all()
+    for T, start in B.L1_TENORS.items():
+        assert (has.loc[has["tenor"] == f"{T}y", "date"] >= pd.Timestamp(start)).all()
+    fits = pd.read_parquet(B.NS_FITS).set_index("date")
+    for r in has.itertuples(index=False):
+        T = int(r.tenor[:-1])
+        assert fits.loc[r.date, "m_min"] <= T <= fits.loc[r.date, "m_max"], (r.date, r.tenor)
+
+
+def test_ns_level_close_to_be_zc(be):
+    g = be[be["tenor"] == "10y"].dropna(subset=["be_ns", "be_zc"])
+    assert abs((g["be_ns"] - g["be_zc"]).mean()) * 100 < 10
+    assert g["be_ns"].corr(g["be_zc"]) > 0.95

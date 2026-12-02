@@ -32,7 +32,8 @@ def releases() -> pd.DataFrame:
 
 @pytest.fixture(scope="module")
 def calendar() -> pd.DataFrame:
-    return dm.load_calendar()
+    """Calendrier utilisé par le build (vintages flash HICP EA substituées)."""
+    return sp.load_calendar()
 
 
 @pytest.fixture(scope="module")
@@ -147,7 +148,7 @@ def test_columns_and_domains(releases):
                 "surprise", "surprise_z", "date_source", "vintage"}
     assert expected <= set(releases.columns)
     assert set(releases["date_source"]) <= {"exact", "rule"}
-    assert set(releases["vintage"]) <= {"latest", "first_release"}
+    assert set(releases["vintage"]) <= {"latest", "first_release", "flash"}
     assert releases["release_date"].notna().all()
     assert (releases["release_date"] <= pd.Timestamp(date.today())).all()
     np.testing.assert_allclose(releases["surprise"], releases["actual"] - releases["proxy_forecast"],

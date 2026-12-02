@@ -106,11 +106,17 @@ def test_no_negative_shift_in_source():
 
 
 def test_release_calendar_feature_matches_rule():
-    """La feature de calendrier ne dépend que de la date et colle aux dates du flash EA de data-macro."""
+    """La feature de calendrier ne dépend que de la date et colle aux dates du flash EA datées par règle.
+
+    Depuis L3-bis, les flashs retrouvés dans les communiqués Eurostat (`vintage == "flash"`) portent leur
+    date exacte, qui s'écarte de la règle pour ~40 % des mois (souvent publication un jour plus tard) :
+    la feature reste une approximation sans look-ahead, on ne la compare donc qu'aux dates par règle.
+    """
     rel = pd.read_parquet(ml.ROOT / "data/processed/releases.parquet")
-    f = rel.loc[rel.indicator == "hicp_ea_flash_headline", "release_date"]
-    f = pd.DatetimeIndex(pd.to_datetime(f)).as_unit("ns")
+    sel = (rel.indicator == "hicp_ea_flash_headline") & (rel.date_source == "rule")
+    f = pd.DatetimeIndex(pd.to_datetime(rel.loc[sel, "release_date"])).as_unit("ns")
     f = f[(f >= "2016-01-01") & (f <= "2026-10-31")]
+    assert len(f) > 0
     s = ml.bdays_to_next_hicp_ea_release(f)
     assert (s == 0).mean() > 0.95
 

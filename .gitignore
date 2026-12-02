@@ -6,3 +6,9 @@ data/processed/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Fichiers locaux non versionnés
+reports/private/
+src/private/
+.team/private/
+reports/ml/.results_v2.lock

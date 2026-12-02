@@ -115,3 +115,14 @@ def test_breakeven_not_forward_filled(full):
     n_src = be.loc[be["tenor"] == "10y", "be_zc"].notna().sum()
     assert full["be_10y"].notna().sum() == n_src
     assert full["dbe_10y"].abs().max() < 50  # bp
+
+
+def test_be_ns_columns_when_available(full):
+    """L8 : si breakeven.parquet contient be_ns, le panel a be_ns_10y/5y et leurs Δ, sans forward-fill."""
+    be = pd.read_parquet(P.BE_PATH)
+    if "be_ns" not in be:
+        pytest.skip("be_ns pas encore dans breakeven.parquet")
+    for t in ("10y", "5y"):
+        assert f"be_ns_{t}" in full and f"dbe_ns_{t}" in full
+        n_src = be.loc[be["tenor"] == t, "be_ns"].notna().sum()
+        assert full[f"be_ns_{t}"].notna().sum() <= n_src

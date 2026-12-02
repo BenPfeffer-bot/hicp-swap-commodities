@@ -171,3 +171,150 @@
 - Obtenu: ligne fusionnée `.envdata/raw/`, donc `.env` (clé FRED) et `data/raw/` non ignorés pendant toute la session (rien commité). Détecté seulement à la clôture via `git status`
 - Fix suggéré: `init_project.sh` et tout append doivent garantir un saut de ligne final (`[ -n "$(tail -c1 f)" ] && echo >> f`) ; ajouter `git check-ignore .env data/raw` à la vérif de l'étape 0
 - Contournement utilisé: ligne corrigée, `git check-ignore` OK
+
+### 2026-11-30 — orchestrator — moniteur de fin de worker qui se détecte lui-même
+- Tenté : surveiller la session worker avec `pgrep -f "prompt_data_flash|claude --model sonnet"`.
+- Attendu : détecter la mort de la session claude du worker.
+- Obtenu : le motif matche la ligne de commande du moniteur lui-même, et le binaire claude n'expose pas ses arguments dans `ps`. La mort du worker n'aurait jamais été détectée.
+- Fix suggéré : surveiller l'écran de la surface (`cmux read-screen --surface <ref>`, présence du pied de page du modèle) ou un fichier heartbeat écrit par le worker.
+- Contournement : moniteur basé sur `cmux read-screen`.
+
+### 2026-11-30 — data-flash — HTTP 429 Eurostat dès la 4e requête
+- Tenté: `uv run python -m src.flash_vintages fetch` (1 req/s, UA `hicp-research/0.1`, cache gzip), après 3 requêtes de sonde quelques minutes plus tôt
+- Attendu: ~300 mois × 1-7 dates candidates collectés en ~10-20 min
+- Obtenu: 3 pages OK (2-30102026 PIB, 2-29102026 EU Login, 2-28102026 revenu des ménages) puis `HTTP 429` sur `2-02112026-ap` ; collecte arrêtée sans retry (brief)
+- Fix suggéré: relancer `fetch` plus tard (cache idempotent, le 429 n'est pas mis en cache) avec un intervalle plus long (ex. `MIN_INTERVAL=5` s) et en respectant `Retry-After` ; ou demander à Eurostat le débit admis / un flux structuré (calendrier + archives PDF)
+- Contournement: aucun ; pipeline terminé sur les 3 communiqués en cache → statut partial
+
+### 2026-11-30 — data-flash — anciennes pages Euro indicators : titre seul
+- Tenté: parser core/énergie sur `2-30112012-ap` et `2-01022019-ap`
+- Attendu: texte + tableau des composantes comme `2-01102025-ap`
+- Obtenu: pages migrées sans corps ni PDF lié (le lien PDF Eurostat contient un id de document non devinable) ; seul le titre donne le headline
+- Fix suggéré: trouver l'index des PDF `2-DDMMYYYY-AP-EN.pdf` (listing paginé « Euro indicators ») si l'orchestrator l'autorise
+- Contournement: `parse_status='title_only'`, core/énergie NaN, mois de référence déduit de la date de publication
+
+### 2026-11-30 — data-flash — préfixe `2-…-ap` pris par un autre communiqué le même jour
+- Tenté: `2-30102026-ap` (date de règle du flash d'octobre 2026)
+- Attendu: flash HICP
+- Obtenu: « GDP up by 0.4% in the euro area… » : quand le PIB flash sort le même jour (fin janvier/avril/juillet/octobre), le flash HICP a probablement un autre préfixe (`3-`/`-bp`), non testé
+- Fix suggéré: autoriser dans le brief 2-4 préfixes supplémentaires (`3-…-ap`, `2-…-bp`) pour les jours sans succès
+- Contournement: aucun (motif d'URL du brief seulement)
+
+### 2026-11-30 — data-flash — test_panel::test_saved_matches_build rouge après rebuild de releases
+- Tenté: `uv run pytest -q` après `python -m src.surprise build` (étape 4 du brief)
+- Attendu: tout vert
+- Obtenu: 134 passed, 1 failed : `panel.parquet` (stats) périmé ; seules les 6 colonnes `rel_/surp_z_hicp_ea_flash_*` diffèrent
+- Fix suggéré: après tout rebuild de `releases.parquet`, l'orchestrator (ou stats) relance `uv run python -m src.panel build` ; le brief data-flash devrait l'inclure ou lister ce test comme attendu rouge
+- Contournement: aucun (fichier non possédé)
+
+### 2026-11-30 — data-flash — quota Eurostat : en-têtes incohérents avec les 429
+- Tenté: respecter `X-Rate-Limit-Remaining` / `Retry-After` (round 2)
+- Attendu: 429 seulement quand Remaining est épuisé ; Retry-After présent sur les 429
+- Obtenu: pas de `Retry-After` ni de `X-Rate-Limit-Remaining` sur les 429 ; réponse à Remaining=2 suivie d'un 429 à la requête suivante, 1 s plus tard ; fenêtres observées 426 s puis 60 s (bornes hautes, dépendantes du backoff). Débit utile ≈ 4-5 requêtes par minute au mieux
+- Fix suggéré: considérer qu'il existe un 2e limiteur, non annoncé ; pacer à ~15 s par requête plutôt que 1 s pour éviter les 429 et le backoff
+- Contournement: backoff 60 → 900 s, collecte longue en arrière-plan détaché (reprenable depuis le cache)
+
+### 2026-11-30 — orchestrator — moniteur multi-fichiers silencieux sous zsh
+- Tenté : boucle `for f in $files` sur une chaîne de chemins séparés par des espaces dans un Monitor.
+- Attendu : un test `-f` par fichier.
+- Obtenu : le shell des outils est zsh, qui ne découpe pas les variables non quotées ; un seul test sur la chaîne entière, donc le moniteur n'aurait jamais rien signalé.
+- Fix suggéré : tableaux zsh (`files=(a b c)`, `typeset -A`) ou `bash -c '…'` explicite.
+- Contournement : moniteur réécrit avec des tableaux zsh.
+
+### 2026-11-30 — ml — panel v2 reconstruit avant le signal `PANEL_V2_GREEN.md`
+- Tenté: démarrer sur « le panel actuel » (consigne), smoke test des features v2
+- Attendu: panel v1 (68 colonnes) jusqu'à l'apparition de `PANEL_V2_GREEN.md`
+- Obtenu: `panel.parquet` réécrit par stats à 21:11 avec les contrôles (`*_l1`, `de_nom*`), sans signal ; ma détection générique de contrôles a ramassé des doublons (`d_*`, `r_*`, `us_be*_l1` ≈ v1 décalé)
+- Fix suggéré: la spec devrait fixer les noms de colonnes des contrôles à l'avance (contrat de colonnes), et le panel devrait être écrit puis signalé de façon atomique
+- Contournement: liste explicite `CONTROLS` dans `src/ml_v2.py` (vix_l1, lp_eurusd_ny_l1, de_nom10y, de_nom5y), utilisée seulement si la colonne est présente ; date du panel tracée dans `results_v2.csv` (`panel`)
+
+### 2026-11-30 — stats — moment d'écriture de PANEL_V2_GREEN ambigu
+- Tenté : écrire `.team/reports/stats/PANEL_V2_GREEN.md` après l'étape 2 (brief stats-v2 : « écrire PANEL_V2_GREEN… si NS_GREEN arrive plus tard, reconstruire et réécrire »).
+- Attendu : une seule règle.
+- Obtenu : la spec (Phase 4) dit que stats écrit le signal « quand panel.parquet contient be_ns_* et les contrôles », et ml relance dès que le fichier apparaît : un signal écrit sans be_ns ferait tourner ml deux fois, ou une seule fois sans be_ns.
+- Fix suggéré : deux signaux distincts (`PANEL_CONTROLS_GREEN.md`, puis `PANEL_V2_GREEN.md` avec be_ns), ou un champ `be_ns: yes|no` dans le fichier que ml relit.
+- Contournement : signal écrit seulement avec be_ns (règle de la spec) ; panel.parquet contient déjà les contrôles avant (reconstruction déterministe).
+
+### 2026-11-30 — stats — 2020-04-21 : Dated Brent −64 % en un jour
+- Tenté : coefficient Brent glissant 2 ans en journalier (Dimson + contrôles).
+- Attendu : coefficient lisse.
+- Obtenu : plateau à ~0,1 bp sur toutes les fenêtres qui contiennent le 2020-04-21 (`DCOILBRENTEU` 9 $/bbl, valeur EIA réelle, rendement log −64 %), puis marche en 2022-04. Le β journalier Dimson + contrôles passe de 0,17 à 0,28 bp/% avec le Brent winsorisé 1/99 %. La v1 ne winsorisait que le TTF.
+- Fix suggéré : ajouter dans docs/assumptions.md que les analyses journalières sur le Brent sont rapportées avec et sans winsorisation 1/99 % ; ml : même traitement des features `r_brent`.
+- Contournement : spécification « Brent winsorisé 1/99 % » ajoutée à côté des autres (toutes rapportées) ; figure glissante journalière sur Brent winsorisé.
+
+### 2026-11-30 — stats — séries FRED en double entre data/raw/market et data/raw/controls
+- Tenté : brief stats-v2, `src.data_controls fetch` (T5YIE, T10YIE, DCOILWTICO).
+- Attendu : séries nouvelles seulement.
+- Obtenu : T5YIE, T10YIE et DCOILWTICO sont déjà dans `data/raw/market/` (data-market) ; deux caches de la même série, téléchargés à des dates différentes, peuvent diverger après une révision FRED.
+- Fix suggéré : un seul propriétaire par série brute ; data_controls relit `data/raw/market/` pour les séries existantes.
+- Contournement : panel v1 inchangé (`us_be*` contemporains lus dans market) ; les `*_l1` lisent controls. Valeurs identiques au 2026-11-30.
+
+### 2026-11-30 — breakeven — critère L8 mesuré contre un contrôle désynchronisé
+- Tenté: battre corr(Δbe_zc, Δbe_zc_ecb) = 0,51 (0,43 après 2023-04) avec une courbe réelle Nelson-Siegel (`be_ns`)
+- Attendu: une corrélation plus haute si la courbe réelle ajustée réduit le bruit
+- Obtenu: 0,50 / 0,41 (jeu égal). Diagnostic : les prix Bund€i et la courbe Svensson de la Bundesbank sont synchrones (corr. 0 aux décalages ±1), mais la courbe BCE AAA est en avance d'une fraction de journée (corr(Δréel_t, Δnominal BCE_{t−1}) ≈ 0,28 ; BBK vs BCE 10y : 0,62 à k=0 et 0,37 à k=1). AC1 des Δbe_zc ≈ 0 : pas de bruit iid à filtrer. Le critère mesure le décalage horaire, pas le bruit
+- Fix suggéré: juger la qualité d'un point mort par des métriques sans BCE (AC1 des Δ, σ Δ) ou par la corrélation sur 2 jours ou en hebdo ; à la spec, préciser que le contrôle BCE n'est valable qu'à ces fréquences
+- Contournement: rapporté honnêtement dans `.team/reports/breakeven/ns.md` (colonnes jour, 2 jours, hebdo, plus la section Synchronisation)
+
+### 2026-11-30 — breakeven — pré-ajustement libre de λ lent
+- Tenté: ajustement libre (β, λ) sur les 2 620 jours à ≥ 4 titres, `least_squares` avec bornes, 3 départs
+- Attendu: quelques minutes
+- Obtenu: > 25 min, arrêté
+- Fix suggéré: sous-échantillonner (1 jour sur 5 : 524 jours, ~90 s, médiane λ = 1,86 a) ou un λ fixé dans la spec
+- Contournement: `prefit_lambda(every=5)`
+
+### 2026-11-30 — stats — pytest complet ×20 plus lent avec les workers en parallèle
+- Tenté : `uv run pytest -q` final (vérification avant retour).
+- Attendu : ~80 s (mesuré à 21:40).
+- Obtenu : 199 passed en 1 763 s (29 min) à ~22:00, machine chargée par ml et breakeven ; dépassement du timeout de 5 min de l'outil Bash, passage en arrière-plan.
+- Fix suggéré : marquer `slow` les tests qui reconstruisent le panel (`build_panel` ×6 dans test_panel/test_controls) et ne lancer que `-m "not slow"` pendant les phases parallèles ; ou fixture de session partagée.
+- Contournement : attente de la fin en arrière-plan.
+
+### 2026-12-01 — ml — run v2 tué au redémarrage, sans reprise possible
+- Tenté : relance `src.ml_v2 run --target be_10y` sur le panel v2 (2026-11-30 22:00), ~16 threads sur machine chargée par un autre projet.
+- Attendu : < 45 min par cible.
+- Obtenu : > 75 min (réglage seul 3 100 s à h=1), session tuée au redémarrage avant d'écrire quoi que ce soit : tout le travail perdu (pas de point de reprise par horizon).
+- Fix suggéré : écrire les prédictions de chaque horizon dès qu'il est fini (`predictions_v2_<cible>_<h>.parquet`) et ne recalculer que les horizons manquants ; réserver les cœurs entre projets.
+- Contournement : protocole allégé ajouté derrière `ML_V2_FAST=1` (grilles LightGBM réglé 16 → 6, MLP 4 → 2, modèles lents réestimés tous les trimestres), mais inutile le 2026-12-01 : machine libre, protocole complet en ~8 min par cible (3 runs en parallèle, `ML_V2_JOBS=2`).
+
+### 2026-12-01 — ml — « v2 sans contrôles » jamais tourné
+- Tenté : comparer v1 / v2 sans contrôles / v2 avec contrôles à partir des résultats du 2026-11-30.
+- Attendu : le run sur le panel à 82 colonnes devait être la version sans contrôles.
+- Obtenu : ce panel contenait déjà les contrôles (`vix_l1`, `de_nom*`…), seules les colonnes `be_ns_*` manquaient, donc ce run était déjà « avec contrôles ».
+- Fix suggéré : un signal de panel par lot de colonnes (contrôles d'abord, `be_ns` ensuite), et un drapeau `controls` explicite dans les sorties.
+- Contournement : `--no-controls` ajouté, colonne `controls` dans `results_v2.csv`, ancien run archivé dans `reports/ml/results_v2_panel82.csv`.
+
+### 2026-12-01 — ml — MCS planté par deux modèles identiques
+- Tenté : `src.ml_v2 run --no-controls` et `--target be_ns_10y`.
+- Attendu : MCS calculé à tous les horizons.
+- Obtenu : `RuntimeError: The MCS test statistic is not finite` à l'horizon hebdo : lasso et elastic net réduits tous deux à la constante ont des pertes identiques, donc un différentiel de variance nulle.
+- Fix : doublons regroupés avant `arch.bootstrap.MCS`, le jumeau hérite de la p-valeur (test `test_mcs_handles_models_with_identical_losses`).
+- Contournement : aucun, corrigé.
+
+### 2026-12-01 — ml-audit — `ml_v2.cmd_run` impossible à rediriger hors du repo
+- Tenté : smoke test de bout en bout de `cmd_run` avec `OUT_DIR`/`TEAM_DIR` monkeypatchés vers `tmp_path`, pour ne rien écrire dans `reports/ml/`.
+- Attendu : sorties dans le dossier temporaire.
+- Obtenu : `ValueError: ... is not in the subpath of ...` : le `print` final fait `path.relative_to(ROOT)` (`src/ml_v2.py:719`).
+- Fix suggéré : un argument `out_dir` à `cmd_run`, et `print(path)` sans `relative_to`.
+- Contournement : `ROOT` monkeypatché aussi dans `tests/test_ml_audit.py`.
+
+### 2026-12-01 — ml-audit — winsorisation et liste de modèles figées à l'import
+- Tenté : rejouer le pipeline v2 sans winsorisation (P7) et avec 2 modèles (P9) en changeant `ml.WINSOR_Q` / `ml_v2.BASE_MODELS`.
+- Attendu : prise en compte des nouvelles valeurs.
+- Obtenu : sans effet : `Prep.__init__(winsor_q=WINSOR_Q)` et `run_horizon(models=BASE_MODELS)` lisent ces valeurs à la définition de la fonction ; `cmd_run` n'a pas d'option `--models`. Les workers loky (réutilisés) ne voient pas les patchs du process parent.
+- Fix suggéré : `winsor_q=None` → lecture de `ml.WINSOR_Q` au `fit` ; option `--models` et `--winsor-q` dans `cmd_run`.
+- Contournement : patch de `Prep.__init__.__defaults__` réappliqué dans chaque tâche loky (`checks.py::_run_one`), `joblib.Parallel` remplacé par une boucle séquentielle dans le smoke test.
+
+### 2026-12-01 — ml-fix — pas de validation temporelle possible pour l'arrêt précoce du MLP sklearn
+- Tenté : donner à `MLPRegressor(early_stopping=True)` une validation temporelle (derniers 15 % du train, trou de h) au lieu du tirage mélangé (correctif C1 de l'audit).
+- Attendu : un paramètre `validation_split`/`cv` ou un `X_val` explicite.
+- Obtenu : sklearn 1.9.1 tire toujours la validation par `train_test_split(shuffle=True)` dans `_fit_stochastic`, sans option ; et `partial_fit` refuse `early_stopping=True`.
+- Fix suggéré : pour tout futur réseau sur cibles chevauchantes, partir directement d'une boucle `partial_fit` avec validation temporelle (ou de `skorch`/PyTorch avec un split explicite).
+- Contournement : `ml_v2.TemporalESMLP` : boucle `partial_fit` époque par époque, même règle d'arrêt que sklearn (20 époques sans gain de R² > 1e−4, meilleurs poids restaurés), validation = `temporal_es_split(n, gap=h)`.
+
+### 2026-12-01 — ml-fix — `ruff` absent de l'environnement uv
+- Tenté : `uv run ruff check src/ml_v2.py` après les correctifs.
+- Attendu : lint du module.
+- Obtenu : `Failed to spawn: ruff` (pas dans les dépendances de dev de `pyproject.toml`).
+- Fix suggéré : ajouter `ruff` aux dépendances de dev (orchestrator : `pyproject.toml` en lecture seule pour les workers).
+- Contournement : `uv run pytest` seul ; pas de lint.

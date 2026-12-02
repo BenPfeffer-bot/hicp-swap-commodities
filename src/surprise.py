@@ -17,6 +17,12 @@ troncature passe par `information_set`, seul point d'accès à l'historique.
 - Décisions BCE : proxy = dernier niveau du taux de dépôt en vigueur avant la réunion.
 - surprise = actual − proxy_forecast ; surprise_z = surprise / écart-type (ddof=1) des
   surprises des publications strictement antérieures, si ≥ 24 ; NaN sinon (et si σ = 0).
+- Flashs HICP EA (L3-bis) : quand le communiqué flash Eurostat est trouvé
+  (`data/processed/hicp_flash_vintages.parquet`, module `src.flash_vintages`), la ligne
+  `hicp_ea_flash_{headline,core,energy}` prend la valeur flash (`vintage='flash'`) et la
+  date exacte du communiqué (`date_source='exact'`) ; sinon elle reste inchangée
+  (valeur finale, date de règle, `vintage='latest'`). L'historique du proxy de ces
+  indicateurs est le calendrier ainsi corrigé (`load_calendar`).
 """
 
 from __future__ import annotations
@@ -31,6 +37,9 @@ from src import data_macro as dm
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASES_PARQUET = ROOT / "data" / "processed" / "releases.parquet"
+FLASH_VINTAGES_PARQUET = ROOT / "data" / "processed" / "hicp_flash_vintages.parquet"
+FLASH_COLUMNS = {"hicp_ea_flash_headline": "headline_yoy", "hicp_ea_flash_core": "core_yoy",
+                 "hicp_ea_flash_energy": "energy_yoy"}
 SUMMARY_MD = dm.REPORT_DIR / "summary.md"
 
 PMAX = 12
@@ -41,7 +50,7 @@ COLUMNS = ["release_date", "indicator", "ref_period", "actual", "proxy_forecast"
            "surprise_z", "date_source", "vintage", "unit", "proxy_model", "n_hist"]
 
 REVISION_BIAS = {
-    "hicp": "HICP non CVS quasi jamais révisé hors changement de base/ECOICOP : biais faible ; mais `actual` des flashs = valeur finale (écart flash/final typiquement ±0,1 pt).",
+    "hicp": "HICP non CVS quasi jamais révisé hors changement de base/ECOICOP : biais faible ; flashs EA : valeur flash du communiqué quand trouvé (`vintage=flash`), sinon valeur finale (écart flash/final typiquement ±0,1 pt) ; flashs nationaux = valeur finale.",
     "ppi": "PPI révisé sur les 1-3 mois suivants (valeur latest) : biais modéré.",
     "bcs": "Séries BCS CVS révisées à chaque ré-estimation saisonnière (valeur latest) : biais faible à modéré.",
     "us": "Aucun : 1re publication ALFRED.",
@@ -150,6 +159,29 @@ def proxy_forecast(history: pd.DataFrame, release_date, target_ref, method: str 
     return {"proxy_forecast": f, "proxy_model": f"ar{p}", "n_hist": len(s)}
 
 
+def apply_flash_vintages(cal: pd.DataFrame, fv: pd.DataFrame) -> pd.DataFrame:
+    """Substitue valeur flash + date exacte du communiqué aux lignes flash HICP EA trouvées."""
+    cal = cal.copy()
+    fv = fv[fv["release_date"].notna()].set_index("ref_period")
+    for ind, col in FLASH_COLUMNS.items():
+        vals = fv[col].dropna()
+        hit = (cal["indicator"] == ind) & cal["ref_period"].isin(vals.index)
+        refs = cal.loc[hit, "ref_period"]
+        cal.loc[hit, "actual"] = refs.map(vals).to_numpy()
+        cal.loc[hit, "release_date"] = refs.map(fv["release_date"]).to_numpy()
+        cal.loc[hit, "date_source"] = "exact"
+        cal.loc[hit, "vintage"] = "flash"
+    return cal
+
+
+def load_calendar() -> pd.DataFrame:
+    """Calendrier data-macro corrigé des vintages flash HICP EA (si disponibles)."""
+    cal = dm.load_calendar()
+    if FLASH_VINTAGES_PARQUET.exists():
+        cal = apply_flash_vintages(cal, pd.read_parquet(FLASH_VINTAGES_PARQUET))
+    return cal
+
+
 def method_for(indicator: str) -> str:
     return "prev" if dm.IND_BY_NAME[indicator].kind == "ecb_decision" else "ar"
 
@@ -174,7 +206,7 @@ def add_surprise_z(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def build() -> pd.DataFrame:
-    cal = dm.load_calendar()
+    cal = load_calendar()
     rows = []
     for ind in dm.INDICATORS:
         hist = dm.history_for(cal, ind.name)
@@ -211,7 +243,7 @@ def summary() -> None:
         "% rule": (g["date_source"].apply(lambda s: (s == "rule").mean()) * 100).round(1),
         "% AR": (g["proxy_model"].apply(lambda s: s.str.startswith("ar").mean()) * 100).round(1),
         "% RW": (g["proxy_model"].apply(lambda s: (s == "rw").mean()) * 100).round(1),
-        "vintage": g["vintage"].first(),
+        "vintage": g["vintage"].apply(lambda s: ", ".join(f"{k} {v:.0%}" for k, v in s.value_counts(normalize=True).items())),
         "biais de révision": [REVISION_BIAS[_bias_key(i)] for i in g.size().index],
     })
     rw_only = [i for i, v in tab["% RW"].items() if v > 0]
@@ -233,7 +265,7 @@ def summary() -> None:
         "",
         "## Biais et limites",
         "",
-        "- Flashs HICP : la valeur flash n'est pas archivée publiquement ; `actual` = valeur finale Eurostat. La surprise flash mesure donc l'écart AR vs inflation finale, pas vs le chiffre flash.",
+        "- Flashs HICP EA : `actual` = valeur flash du communiqué Eurostat quand il est trouvé (`vintage=flash`, date exacte ; voir `.team/reports/data-flash/coverage.md`), sinon valeur finale (`vintage=latest`). Flashs nationaux : valeur finale, la surprise mesure l'écart AR vs inflation finale.",
         "- Proxy AR ≠ consensus de marché (Bloomberg/Reuters non disponibles) : la surprise contient une part prévisible par les économistes ; l'event study (L5) doit en tenir compte.",
         "- Dates `rule` : ±1-2 jours ouvrés (voir `calendar.md`).",
         "- HICP national = HICP Eurostat (pas l'IPC national, chiffre souvent mis en avant pour DE/FR).",
