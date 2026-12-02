@@ -44,6 +44,13 @@ PRICES = {
 }
 RATES = {"us_be10y": "us_be10y", "us_be5y": "us_be5y"}  # en %, FRED T10YIE / T5YIE
 TENORS = ("10y", "5y")
+CTRL_PATH = ROOT / "data/processed/controls.parquet"
+# contrôles (src/data_controls.py) : clé -> (type, préfixe). "rate" : niveau + Δ en bp ; "level" : niveau + Δ ;
+# "price" : log-niveau + rendement log. Séries after_bbk (New York) décalées d'un jour ouvré TARGET (_l1).
+CONTROLS = {
+    "us_be10y": "rate", "us_be5y": "rate", "vix": "level", "eurusd_ny": "price", "wti": "price",
+    "de_nom10y": "rate", "de_nom5y": "rate",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -117,7 +124,20 @@ def load_breakeven(end: pd.Timestamp) -> pd.DataFrame:
         out[f"be_lag_{t}"] = g["be_zc_lag"]
         out[f"be_ecb_{t}"] = g["be_zc_ecb"]
         out[f"be_gap_{t}"] = g["bracket_gap_y"]
+        # L8 : point mort sur courbe réelle Nelson-Siegel ajustée (si breakeven l'a produit)
+        if "be_ns" in g:
+            out[f"be_ns_{t}"] = g["be_ns"]
+        if "be_ns_ecb" in g:
+            out[f"be_ns_ecb_{t}"] = g["be_ns_ecb"]
     return pd.DataFrame(out)
+
+
+def load_controls(end: pd.Timestamp) -> pd.DataFrame:
+    if not CTRL_PATH.exists():
+        return pd.DataFrame(columns=["date", "series", "value", "after_bbk"])
+    c = pd.read_parquet(CTRL_PATH)
+    c["date"] = pd.to_datetime(c["date"]).dt.as_unit("ns")
+    return c.loc[c["date"] <= end]
 
 
 def load_releases(end: pd.Timestamp) -> pd.DataFrame:
@@ -148,6 +168,10 @@ def build_panel(end=None) -> pd.DataFrame:
         cols[f"dbe_{t}"] = be[f"be_{t}"].diff() * 100.0  # bp
         cols[f"dbe_lag_{t}"] = be[f"be_lag_{t}"].diff() * 100.0
         cols[f"dbe_ecb_{t}"] = be[f"be_ecb_{t}"].diff() * 100.0
+        for c in ("be_ns", "be_ns_ecb"):
+            if f"{c}_{t}" in be:
+                cols[f"{c}_{t}"] = be[f"{c}_{t}"]
+                cols[f"d{c}_{t}"] = be[f"{c}_{t}"].diff() * 100.0
 
     # prix : log-niveaux et rendements log (en log, pas en %)
     for col, fname in PRICES.items():
@@ -159,6 +183,27 @@ def build_panel(end=None) -> pd.DataFrame:
         x = align_ffill(_load_price(fname, end), cal)
         cols[col] = x
         cols[f"d_{col}"] = x.diff() * 100.0  # bp
+
+    # contrôles : séries New York décalées d'un jour ouvré TARGET (valeur à t = dernière clôture ≤ t−1) ;
+    # taux nominaux DE (Bundesbank, même horaire que le point mort) contemporains, sans forward-fill
+    ctrl = load_controls(end)
+    for key, kind in CONTROLS.items():
+        g = ctrl.loc[ctrl["series"] == key]
+        if g.empty:
+            continue
+        s = g.set_index("date")["value"].sort_index().astype(float)
+        after = bool(g["after_bbk"].iloc[0])
+        x = align_ffill(s, cal) if after else align_ffill(s, cal, limit=0)
+        sfx = "_l1" if after else ""
+        if after:
+            x = x.shift(1)
+        if kind == "price":
+            lx = np.log(x.where(x > 0))
+            cols[f"lp_{key}{sfx}"] = lx
+            cols[f"r_{key}{sfx}"] = lx.diff()
+        else:
+            cols[f"{key}{sfx}"] = x
+            cols[f"d_{key}{sfx}"] = x.diff() * (100.0 if kind == "rate" else 1.0)
 
     # publications : rattachées au 1er jour TARGET ≥ release_date
     rel = load_releases(end)
@@ -186,7 +231,8 @@ def column_groups(panel: pd.DataFrame) -> dict[str, list[str]]:
         "Δ point mort (bp, t−1→t)": [c for c in panel if c.startswith("dbe_")],
         "log-prix (ffill ≤ 3 j)": [c for c in panel if c.startswith("lp_")],
         "rendements log (t−1→t)": [c for c in panel if c.startswith("r_")],
-        "points morts US (%, Δ en bp)": [c for c in panel if c.startswith(("us_be", "d_us_be"))],
+        "points morts US (%, Δ en bp ; _l1 = décalé d'1 jour TARGET)": [c for c in panel if c.startswith(("us_be", "d_us_be"))],
+        "contrôles (VIX en points, taux nominaux DE en %, Δ en bp)": [c for c in panel if c.startswith(("vix", "d_vix", "de_nom", "d_de_nom"))],
         "dummies de publication": [c for c in panel if c.startswith("rel_")],
         "surprise_z le jour de publication (0 sinon)": [c for c in panel if c.startswith("surp_z_")],
     }
@@ -242,6 +288,14 @@ def write_report(panel: pd.DataFrame) -> Path:
         "- Horaires de clôture : les futures Yahoo (BZ=F, TTF=F, ZW=F, HG=F, GC=F) et les points morts US (FRED) "
         "clôturent après les cotations Bundesbank : en contemporain, une partie de r(t) est postérieure au be(t). "
         "Pour la prévision, utiliser les features ≤ t pour Δbe(t+1…t+h), ce qui est sans ambiguïté.",
+        "- Contrôles (`src/data_controls.py`, `controls.parquet`) : les séries clôturant à New York (points morts US "
+        "T5YIE/T10YIE, EURUSD DEXUSEU midi NY, VIX, WTI DCOILWTICO) entrent décalées d'un jour ouvré TARGET (`*_l1` : "
+        "valeur à t = dernière clôture datée ≤ t−1, ffill ≤ 3 jours) ; `d_vix_l1` en points. `de_nom10y`/`de_nom5y` = "
+        "zéro-coupon Svensson Bundesbank (même horaire que le point mort), contemporains, sans forward-fill. "
+        "VSTOXX absent (pas de source gratuite claire) : VIX. `us_be*`/`d_us_be*` sans `_l1` = contemporains (v1), "
+        "postérieurs à la clôture Bundesbank.",
+        "- `be_ns_*` (si présent) = point mort sur courbe réelle Nelson-Siegel ajustée (L8), `be_ns_ecb_*` = idem "
+        "sur courbe nominale BCE ; jamais forward-fillés.",
         "- **ML : les features `*_flash` sont interdites** (`actual` = valeur finale, publiée ~2 semaines après le flash).",
     ]
     path = REPORT_DIR / "panel.md"

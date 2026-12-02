@@ -1,0 +1,353 @@
+{
+  "target": "be_10y",
+  "market_lag": 1,
+  "gbm_backend": "lightgbm",
+  "panel": "panel.parquet modifi\u00e9 2026-11-30 21:38, 2015-01-02 \u2192 2026-11-27, 90 col.",
+  "controls": {
+    "vix_l1": "l1",
+    "lp_eurusd_ny_l1": "l1",
+    "de_nom10y": "none",
+    "de_nom5y": "none"
+  },
+  "slow_models": [
+    "lgbm_tuned",
+    "mlp",
+    "svr",
+    "rf",
+    "et"
+  ],
+  "refit_every_slow": 1,
+  "params": {
+    "1": {
+      "ar": {
+        "p": 1
+      },
+      "ridge": {
+        "alpha": 10000.0
+      },
+      "lasso": {
+        "c": 0.21544346900318823
+      },
+      "lgbm": {
+        "num_leaves": 7,
+        "n_estimators": 100,
+        "learning_rate": 0.02,
+        "min_child_samples": 200
+      },
+      "enet": {
+        "c": 0.25118864315095796,
+        "l1_ratio": 0.2
+      },
+      "rf": {
+        "max_depth": 8,
+        "min_samples_leaf": 100
+      },
+      "et": {
+        "max_depth": 4,
+        "min_samples_leaf": 100
+      },
+      "lgbm_tuned": {
+        "num_leaves": 31,
+        "n_estimators": 200,
+        "learning_rate": 0.01,
+        "min_child_samples": 200,
+        "colsample_bytree": 0.5,
+        "reg_lambda": 1.0
+      },
+      "svr": {
+        "C": 0.3,
+        "epsilon": 0.1
+      },
+      "mlp": {
+        "hidden": [
+          64,
+          32
+        ],
+        "alpha": 1.0
+      },
+      "msar": {
+        "p": 1
+      },
+      "ecm": {
+        "p": 1,
+        "q": 1
+      },
+      "ecm_ttf": {
+        "p": 1,
+        "q": 1
+      },
+      "vecm": {
+        "k": 1
+      }
+    },
+    "5": {
+      "ar": {
+        "p": 1
+      },
+      "ridge": {
+        "alpha": 10000.0
+      },
+      "lasso": {
+        "c": 0.21544346900318823
+      },
+      "lgbm": {
+        "num_leaves": 7,
+        "n_estimators": 100,
+        "learning_rate": 0.02,
+        "min_child_samples": 200
+      },
+      "enet": {
+        "c": 0.25118864315095796,
+        "l1_ratio": 0.2
+      },
+      "rf": {
+        "max_depth": 4,
+        "min_samples_leaf": 100
+      },
+      "et": {
+        "max_depth": 4,
+        "min_samples_leaf": 100
+      },
+      "lgbm_tuned": {
+        "num_leaves": 7,
+        "n_estimators": 200,
+        "learning_rate": 0.01,
+        "min_child_samples": 200,
+        "colsample_bytree": 0.8,
+        "reg_lambda": 1.0
+      },
+      "svr": {
+        "C": 0.3,
+        "epsilon": 0.5
+      },
+      "mlp": {
+        "hidden": [
+          64,
+          32
+        ],
+        "alpha": 1.0
+      },
+      "msar": {
+        "p": 1
+      },
+      "ecm": {
+        "p": 1,
+        "q": 1
+      },
+      "ecm_ttf": {
+        "p": 1,
+        "q": 1
+      },
+      "vecm": {
+        "k": 4
+      }
+    },
+    "21": {
+      "ar": {
+        "p": 1
+      },
+      "ridge": {
+        "alpha": 31622.776601683792
+      },
+      "lasso": {
+        "c": 0.21544346900318823
+      },
+      "lgbm": {
+        "num_leaves": 7,
+        "n_estimators": 100,
+        "learning_rate": 0.02,
+        "min_child_samples": 200
+      },
+      "enet": {
+        "c": 0.25118864315095796,
+        "l1_ratio": 0.5
+      },
+      "rf": {
+        "max_depth": 4,
+        "min_samples_leaf": 100
+      },
+      "et": {
+        "max_depth": 4,
+        "min_samples_leaf": 20
+      },
+      "lgbm_tuned": {
+        "num_leaves": 31,
+        "n_estimators": 200,
+        "learning_rate": 0.01,
+        "min_child_samples": 200,
+        "colsample_bytree": 0.5,
+        "reg_lambda": 1.0
+      },
+      "svr": {
+        "C": 0.3,
+        "epsilon": 0.5
+      },
+      "mlp": {
+        "hidden": [
+          64,
+          32
+        ],
+        "alpha": 1.0
+      },
+      "msar": {
+        "p": 1
+      },
+      "ecm": {
+        "p": 1,
+        "q": 4
+      },
+      "ecm_ttf": {
+        "p": 1,
+        "q": 4
+      },
+      "vecm": {
+        "k": 4
+      }
+    },
+    "1w": {
+      "ar": {
+        "p": 1
+      },
+      "ridge": {
+        "alpha": 3162.2776601683795
+      },
+      "lasso": {
+        "c": 0.46415888336127775
+      },
+      "lgbm": {
+        "num_leaves": 7,
+        "n_estimators": 100,
+        "learning_rate": 0.02,
+        "min_child_samples": 200
+      },
+      "enet": {
+        "c": 0.25118864315095796,
+        "l1_ratio": 0.5
+      },
+      "rf": {
+        "max_depth": 4,
+        "min_samples_leaf": 100
+      },
+      "et": {
+        "max_depth": 4,
+        "min_samples_leaf": 20
+      },
+      "lgbm_tuned": {
+        "num_leaves": 7,
+        "n_estimators": 200,
+        "learning_rate": 0.01,
+        "min_child_samples": 200,
+        "colsample_bytree": 0.8,
+        "reg_lambda": 1.0
+      },
+      "svr": {
+        "C": 0.3,
+        "epsilon": 0.5
+      },
+      "mlp": {
+        "hidden": [
+          32
+        ],
+        "alpha": 1.0
+      },
+      "msar": {
+        "p": 1
+      },
+      "ecm": {
+        "p": 1,
+        "q": 4
+      },
+      "ecm_ttf": {
+        "p": 1,
+        "q": 4
+      },
+      "vecm": {
+        "k": 4
+      }
+    }
+  },
+  "fails": {
+    "1": {
+      "ar": 0,
+      "ridge": 0,
+      "lasso": 0,
+      "lgbm": 0,
+      "enet": 0,
+      "rf": 0,
+      "et": 0,
+      "lgbm_tuned": 0,
+      "svr": 0,
+      "mlp": 0,
+      "msar": 0,
+      "ecm": 0,
+      "ecm_ttf": 0,
+      "vecm": 0
+    },
+    "5": {
+      "ar": 0,
+      "ridge": 0,
+      "lasso": 0,
+      "lgbm": 0,
+      "enet": 0,
+      "rf": 0,
+      "et": 0,
+      "lgbm_tuned": 0,
+      "svr": 0,
+      "mlp": 0,
+      "msar": 0,
+      "ecm": 0,
+      "ecm_ttf": 0,
+      "vecm": 0
+    },
+    "21": {
+      "ar": 0,
+      "ridge": 0,
+      "lasso": 0,
+      "lgbm": 0,
+      "enet": 0,
+      "rf": 0,
+      "et": 0,
+      "lgbm_tuned": 0,
+      "svr": 0,
+      "mlp": 0,
+      "msar": 0,
+      "ecm": 0,
+      "ecm_ttf": 0,
+      "vecm": 0
+    },
+    "1w": {
+      "ar": 0,
+      "ridge": 0,
+      "lasso": 0,
+      "lgbm": 0,
+      "enet": 0,
+      "rf": 0,
+      "et": 0,
+      "lgbm_tuned": 0,
+      "svr": 0,
+      "mlp": 0,
+      "msar": 0,
+      "ecm": 0,
+      "ecm_ttf": 0,
+      "vecm": 0
+    }
+  },
+  "sample_start": {
+    "1": "2015-02-03",
+    "5": "2015-02-03",
+    "21": "2015-02-03",
+    "1w": "2015-02-06"
+  },
+  "n_features": {
+    "1": 91,
+    "5": 91,
+    "21": 91,
+    "1w": 95
+  },
+  "seconds": {
+    "1": 135,
+    "5": 128,
+    "21": 123,
+    "1w": 53
+  }
+}

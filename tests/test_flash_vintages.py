@@ -1,0 +1,277 @@
+"""Tests L3-bis — vraies valeurs flash HICP EA (communiqués Eurostat).
+
+(a) parsing de 3 pages en cache de formats différents (2012, 2019 : titre seul ; 2025 : tableau) ;
+(b) une page « EU Login » ou d'un autre communiqué (PIB) est rejetée ;
+(c) chaque ligne `vintage='flash'` de releases.parquet est publiée au plus tard le jour du
+    final du même mois, et porte la valeur et la date du communiqué ;
+(d) le test anti look-ahead de `proxy_forecast` est dans tests/test_releases.py (inchangé,
+    il recalcule désormais sur le calendrier corrigé des flashs).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src import flash_vintages as fv
+from src import surprise as sp
+
+
+def cached_html(day: str) -> str:
+    hit, html = fv._cached(fv.slug(pd.Timestamp(day)))
+    if not hit or html is None:
+        pytest.skip(f"page {fv.slug(pd.Timestamp(day))} absente du cache — lancer `python -m src.flash_vintages fetch`")
+    return html
+
+
+# --- (a) parsing ---------------------------------------------------------------------
+@pytest.mark.parametrize("day, ref, head, core, energy, status", [
+    ("2012-11-30", "2012-11-01", 2.2, np.nan, np.nan, "title_only"),
+    ("2019-02-01", "2019-01-01", 1.4, np.nan, np.nan, "title_only"),
+    ("2025-10-01", "2025-09-01", 2.2, 2.3, -0.4, "ok"),
+])
+def test_parse_cached_pages(day, ref, head, core, energy, status):
+    p = fv.parse_page(cached_html(day), pd.Timestamp(day))
+    assert p.valid and p.parse_status == status
+    assert p.ref_period == pd.Timestamp(ref)
+    np.testing.assert_allclose([p.headline_yoy, p.core_yoy, p.energy_yoy], [head, core, energy],
+                               equal_nan=True)
+
+
+def test_parse_synthetic_new_format_negative_values():
+    html = """<html><head><title>Euro area annual inflation down to -0.3% - Euro indicators</title></head>
+    <body><div>Flash estimate - May 2020</div>
+    <p>Euro area annual inflation is expected to be -0.3% in May 2020, down from 0.3% in April.</p>
+    <table><caption>Euro area annual inflation and its components (%)</caption>
+    <tr><td>All-items HICP</td><td>1000.0</td><td>1.2</td><td>0.3</td><td>&minus;0.3e</td><td>-0.1e</td></tr>
+    <tr><td>All-items excluding:</td></tr><tr><td>energy</td><td>900</td><td>1.0</td><td>0.9e</td></tr>
+    <tr><td>energy, food, alcohol &amp; tobacco</td><td>700</td><td>1.1</td><td>0.9e</td></tr>
+    <tr><td>Energy</td><td>100</td><td>-5.0</td><td>&#8722;11.9e</td></tr></table></body></html>"""
+    p = fv.parse_page(html, pd.Timestamp("2020-06-02"))
+    assert p.valid and p.parse_status == "ok" and p.ref_period == pd.Timestamp("2020-05-01")
+    assert (p.headline_yoy, p.core_yoy, p.energy_yoy) == (-0.3, 0.9, -11.9)
+
+
+def test_table_with_weights_column_takes_annual_not_weight():
+    lines = ["Euro area annual inflation and its components (%)", "Weights (‰)", "Annual rate",
+             "All-items HICP", "1000.0e", "2.5", "2.0", "1.7e", "-0.5e",
+             "energy, food, alcohol & tobacco", "720.1e", "2.7", "2.3", "2.2e", "-1.1e",
+             "Energy", "90.4e", "1.9", "-2.0", "-4.1e", "0.7e"]
+    assert fv.table_values(lines) == {"headline_yoy": 1.7, "core_yoy": 2.2, "energy_yoy": -4.1}
+
+
+def test_ref_month_from_release_date():
+    assert fv.ref_from_release_date(pd.Timestamp("2012-11-30")) == pd.Timestamp("2012-11-01")
+    assert fv.ref_from_release_date(pd.Timestamp("2019-01-04")) == pd.Timestamp("2018-12-01")
+    assert fv.ref_from_release_date(pd.Timestamp("2019-01-17")) is None  # date d'un final : ambigu
+
+
+# --- (b) rejets ----------------------------------------------------------------------
+@pytest.mark.parametrize("title", ["EU Login", "GDP up by 0.4% in the euro area and by 0.5% in the EU",
+                                   "Euro area unemployment at 6.3%"])
+def test_non_inflation_pages_rejected(title):
+    html = f"<html><head><title>{title}</title></head><body><p>Euro area annual inflation down to 10.0%</p></body></html>"
+    p = fv.parse_page(html, pd.Timestamp("2022-11-30"))
+    assert not p.valid and p.reason == "not_inflation"
+
+
+@pytest.mark.parametrize("day", ["2026-10-29", "2026-10-30"])
+def test_cached_login_and_gdp_pages_rejected(day):
+    """Pages réellement servies en HTTP 200 pour une date fausse (EU Login, PIB)."""
+    p = fv.parse_page(cached_html(day), pd.Timestamp(day))
+    assert not p.valid
+
+
+def test_http_error_rejected():
+    assert not fv.parse_page(None, pd.Timestamp("2020-01-31")).valid
+
+
+def test_wrong_reference_month_not_accepted(monkeypatch):
+    """Un flash valide mais d'un autre mois que celui visé n'est pas retenu."""
+    html = "<html><head><title>Euro area annual inflation up to 2.0%</title></head></html>"
+
+    class F:
+        network = True
+
+        def get(self, d, suffix="ap"):
+            return html
+
+    monkeypatch.setattr(fv, "_cached", lambda s: (True, html))
+    # page publiée le 2020-03-31 → mois 2020-03, alors qu'on vise 2020-02
+    assert fv.resolve_month(pd.Timestamp("2020-02-01"), pd.Timestamp("2020-03-31"), F()) is None
+    r = fv.resolve_month(pd.Timestamp("2020-03-01"), pd.Timestamp("2020-03-31"), F())
+    assert r["release_date"] == pd.Timestamp("2020-03-31") and r["headline_yoy"] == 2.0
+
+
+# --- (c) cohérence releases.parquet --------------------------------------------------
+@pytest.fixture(scope="module")
+def releases() -> pd.DataFrame:
+    if not sp.RELEASES_PARQUET.exists():
+        pytest.fail("releases.parquet absent — lancer `uv run python -m src.surprise build`")
+    return pd.read_parquet(sp.RELEASES_PARQUET)
+
+
+def test_flash_released_before_final(releases):
+    fl = releases[releases["vintage"] == "flash"]
+    if fl.empty:
+        pytest.skip("aucune ligne vintage='flash'")
+    comp = {"hicp_ea_flash_headline": "hicp_ea_final_headline", "hicp_ea_flash_core": "hicp_ea_final_core",
+            "hicp_ea_flash_energy": "hicp_ea_final_energy"}
+    fin = releases.set_index(["indicator", "ref_period"])["release_date"]
+    bad = []
+    for r in fl.itertuples(index=False):
+        f = fin.get((comp[r.indicator], r.ref_period))
+        if f is None or not r.release_date <= f:
+            bad.append((r.indicator, r.ref_period.date(), r.release_date.date(), f))
+    assert not bad, bad[:5]
+
+
+def test_flash_rows_match_vintages(releases):
+    if not fv.VINTAGES_PARQUET.exists():
+        pytest.skip("hicp_flash_vintages.parquet absent")
+    v = fv.load_vintages().set_index("ref_period")
+    fl = releases[releases["vintage"] == "flash"]
+    assert set(fl["indicator"]) <= set(sp.FLASH_COLUMNS)
+    assert (fl["date_source"] == "exact").all()
+    for r in fl.itertuples(index=False):
+        assert r.release_date == v.loc[r.ref_period, "release_date"]
+        assert r.actual == v.loc[r.ref_period, sp.FLASH_COLUMNS[r.indicator]]
+    # toute valeur flash trouvée est bien substituée
+    n_expected = sum(v[c].notna().sum() for c in sp.FLASH_COLUMNS.values())
+    assert len(fl) == n_expected
+
+
+def test_vintages_schema():
+    if not fv.VINTAGES_PARQUET.exists():
+        pytest.skip("hicp_flash_vintages.parquet absent")
+    v = fv.load_vintages()
+    assert list(v.columns) == fv.COLUMNS
+    assert not v["ref_period"].duplicated().any()
+    assert v["release_date"].notna().all() and (v["release_date"] >= v["ref_period"]).all()
+    assert set(v["parse_status"]) <= {"ok", "title_only", "fail"}
+    assert v["headline_yoy"].between(-5, 15).all()
+
+
+def test_apply_flash_vintages_leaves_unmatched_rows():
+    cal = pd.DataFrame({
+        "indicator": ["hicp_ea_flash_headline", "hicp_ea_flash_headline", "hicp_ea_flash_core"],
+        "ref_period": pd.to_datetime(["2020-01-01", "2020-02-01", "2020-01-01"]),
+        "release_date": pd.to_datetime(["2020-01-31", "2020-02-28", "2020-01-31"]),
+        "date_source": "rule", "actual": [1.4, 1.2, 1.1], "vintage": "latest", "unit": "% a/a"})
+    v = pd.DataFrame({"ref_period": pd.to_datetime(["2020-01-01"]), "release_date": pd.to_datetime(["2020-02-03"]),
+                      "headline_yoy": [1.3], "core_yoy": [np.nan], "energy_yoy": [np.nan],
+                      "source_url": ["u"], "parse_status": ["title_only"]})
+    out = sp.apply_flash_vintages(cal, v)
+    assert out.loc[0, ["actual", "vintage", "date_source"]].tolist() == [1.3, "flash", "exact"]
+    assert out.loc[0, "release_date"] == pd.Timestamp("2020-02-03")
+    assert out.loc[1:, "vintage"].eq("latest").all() and out.loc[2, "actual"] == 1.1
+
+
+# --- quota / backoff (réponses simulées, sans réseau) ----------------------------------
+class FakeResp:
+    def __init__(self, status=200, headers=None, text="<html><head><title>EU Login</title></head></html>"):
+        self.status_code, self.headers, self.text = status, headers or {}, text
+        self.content, self.url = text.encode(), "u"
+
+
+class FakeSession:
+    def __init__(self, responses):
+        self.responses, self.calls = list(responses), 0
+
+    def get(self, url, headers=None, timeout=None):
+        self.calls += 1
+        assert headers["User-Agent"] == "hicp-research/0.1"
+        return self.responses.pop(0)
+
+
+class FakeClock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+def make_fetcher(responses, tmp_path, monkeypatch):
+    monkeypatch.setattr(fv, "RAW_DIR", tmp_path)
+    clk = FakeClock()
+    f = fv.Fetcher(True, session=FakeSession(responses), sleep=clk.sleep, clock=clk, log=lambda m: None)
+    return f, clk
+
+
+def test_backoff_doubles_and_caps_without_retry_after(tmp_path, monkeypatch):
+    n = 7
+    f, clk = make_fetcher([FakeResp(429)] * n + [FakeResp(200, {"X-Rate-Limit-Remaining": "50"})],
+                          tmp_path, monkeypatch)
+    f.get(pd.Timestamp("2020-03-31"))
+    assert f.waits == [60, 120, 240, 480, 900, 900, 900]
+    assert f.session.calls == n + 1                    # la requête refusée est rejouée
+    assert len(f.windows) == 1 and f.windows[0] >= sum(f.waits)
+    assert f.backoff_k == 0                             # remis à zéro quand le quota revient
+    assert (tmp_path / "2-31032020-ap.html.gz").exists()
+    assert not list(tmp_path.glob("*.http429"))         # un 429 n'est jamais mis en cache
+
+
+def test_retry_after_is_respected(tmp_path, monkeypatch):
+    f, _ = make_fetcher([FakeResp(429, {"Retry-After": "37"}), FakeResp(200)], tmp_path, monkeypatch)
+    f.get(pd.Timestamp("2020-03-31"))
+    assert f.waits == [37]
+
+
+def test_low_remaining_pauses_before_next_request(tmp_path, monkeypatch):
+    f, clk = make_fetcher([FakeResp(200, {"X-Rate-Limit-Remaining": "1", "Retry-After": "12"}),
+                           FakeResp(200, {"X-Rate-Limit-Remaining": "4"})], tmp_path, monkeypatch)
+    f.get(pd.Timestamp("2020-03-31"))
+    assert f.waits == [12] and f.exhausted_at is not None
+    f.get(pd.Timestamp("2020-04-01"))
+    assert f.windows and f.windows[0] >= 12 and f.quota_max == 4
+
+
+def test_min_interval_between_requests(tmp_path, monkeypatch):
+    f, clk = make_fetcher([FakeResp(200), FakeResp(200)], tmp_path, monkeypatch)
+    f.get(pd.Timestamp("2020-03-31"))
+    t1 = clk.t
+    f.get(pd.Timestamp("2020-04-01"))
+    assert clk.t - t1 >= fv.MIN_INTERVAL
+
+
+def test_403_and_max_duration_stop(tmp_path, monkeypatch):
+    f, _ = make_fetcher([FakeResp(403)], tmp_path, monkeypatch)
+    with pytest.raises(fv.FetchBlocked):
+        f.get(pd.Timestamp("2020-03-31"))
+    monkeypatch.setattr(fv, "MAX_HOURS", 0.1)          # 6 min : la 2e attente (120 s) dépasse
+    f, _ = make_fetcher([FakeResp(429)] * 10, tmp_path, monkeypatch)
+    with pytest.raises(fv.FetchBlocked):
+        f.get(pd.Timestamp("2020-04-01"))
+
+
+def test_candidate_dates_business_days():
+    c = fv.candidate_dates(pd.Timestamp("2025-09-30"))
+    assert c[:3] == [pd.Timestamp("2025-09-30"), pd.Timestamp("2025-10-01"), pd.Timestamp("2025-09-29")]
+    assert all(d.weekday() < 5 for d in c) and len(set(c)) == 7
+
+
+def test_suffixes_tried_when_other_release_same_day(tmp_path, monkeypatch):
+    """`-ap` = PIB du jour → on essaie `-bp` ; `-ap` = EU Login → date suivante directement."""
+    gdp = "<html><head><title>GDP up by 0.4% in the euro area</title></head></html>"
+    hicp = "<html><head><title>Euro area annual inflation up to 2.1%</title></head></html>"
+    login = "<html><head><title>EU Login</title></head></html>"
+    seen = []
+
+    class F:
+        network = True
+
+        def get(self, d, suffix="ap"):
+            seen.append((d.strftime("%d%m"), suffix))
+            if d == pd.Timestamp("2025-10-31"):
+                return {"ap": gdp, "bp": hicp}.get(suffix, login)
+            return login
+
+    monkeypatch.setattr(fv, "_cached", lambda s: (False, None))
+    r = fv.resolve_month(pd.Timestamp("2025-10-01"), pd.Timestamp("2025-10-30"), F())
+    assert r["source_url"].endswith("2-31102025-bp") and r["headline_yoy"] == 2.1
+    assert seen == [("3010", "ap"), ("3110", "ap"), ("3110", "bp")]

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Point mort d'inflation euro (proxy HICPxT ZC) vs commodités et publications macro"
 requires-python = ">=3.11"
 dependencies = [
+    "arch>=9.0.0",
     "lightgbm>=4.7.0",
     "lxml>=6.2.0",
     "matplotlib>=3.11.2",
