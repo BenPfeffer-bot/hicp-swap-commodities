@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 from src import data_macro as dm
+from src.schema import RELEASES, check_frame
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASES_PARQUET = ROOT / "data" / "processed" / "releases.parquet"
@@ -219,8 +220,7 @@ def build() -> pd.DataFrame:
     df["surprise"] = df["actual"] - df["proxy_forecast"]
     df = add_surprise_z(df)
     df = df[COLUMNS].sort_values(["release_date", "indicator"]).reset_index(drop=True)
-    if df.duplicated(["indicator", "ref_period"]).any():
-        sys.exit("doublons (indicator, ref_period)")
+    check_frame(df, RELEASES)
     RELEASES_PARQUET.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(RELEASES_PARQUET, index=False)
     print(f"releases: {len(df)} lignes, {df['indicator'].nunique()} indicateurs → "

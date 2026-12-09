@@ -21,6 +21,8 @@ import numpy as np
 import pandas as pd
 from dateutil.easter import easter
 
+from src.schema import PANEL, check_frame
+
 ROOT = Path(__file__).resolve().parents[1]
 BE_PATH = ROOT / "data/processed/breakeven.parquet"
 REL_PATH = ROOT / "data/processed/releases.parquet"
@@ -309,6 +311,7 @@ def main(argv: list[str]) -> int:
         print(f"commande inconnue : {cmd} (attendu : build)", file=sys.stderr)
         return 2
     panel = build_panel()
+    check_frame(panel, PANEL)
     PANEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     panel.to_parquet(PANEL_PATH)
     rep = write_report(panel)
