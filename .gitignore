@@ -11,3 +11,4 @@ __pycache__/
 reports/private/
 src/private/
 reports/ml/.results_v2.lock
+reports/ml/*.parquet
