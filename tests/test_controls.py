@@ -10,8 +10,7 @@ from src import panel as P
 
 @pytest.fixture(scope="module")
 def ctrl() -> pd.DataFrame:
-    if not C.OUT.exists():
-        pytest.skip("controls.parquet absent : lancer `uv run python -m src.data_controls fetch`")
+    need(C.OUT)
     return C.load_controls()
 
 

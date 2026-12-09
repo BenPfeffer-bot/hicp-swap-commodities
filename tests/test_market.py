@@ -23,8 +23,7 @@ COMMODITY_KEYS = {
 
 def _load(key: str) -> pd.DataFrame:
     path = RAW_DIR / f"{key}.parquet"
-    if not path.exists():
-        pytest.skip(f"{path.name} absent : lancer `python -m src.data_market fetch`")
+    need(path)
     return pd.read_parquet(path)
 
 

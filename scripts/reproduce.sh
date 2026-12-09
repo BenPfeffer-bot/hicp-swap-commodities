@@ -27,7 +27,7 @@ run_step() {
                uv run python -m src.ml summary ;;
     ml_v2)     uv run python -m src.ml_v2 run --target be_10y
                uv run python -m src.ml_v2 summary ;;
-    tests)     uv run pytest -q ;;
+    tests)     REQUIRE_DATA=1 uv run pytest -q ;;  # une sortie manquante échoue au lieu de sauter
   esac
 }
 
