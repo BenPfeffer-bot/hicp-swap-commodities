@@ -96,3 +96,25 @@ def test_svensson_zero_function():
     p = np.array([2.0, -1.0, 0.0, 0.0, 1.5, 5.0])
     assert abs(B.svensson(p, np.array([1e-6]))[0] - 1.0) < 1e-4
     assert abs(B.svensson(p, np.array([500.0]))[0] - 2.0) < 1e-2
+
+
+def test_build_checks_contract_before_writing_ns_outputs(tmp_path, monkeypatch):
+    """Un breakeven hors contrat échoue avant d'écrire ns_fits, ns_meta et breakeven.parquet."""
+    d = pd.Timestamp("2020-01-02")
+    be = pd.DataFrame({"date": [d], "tenor": ["10y"], "be_zc": [9.0], "n_bonds": [2],
+                       "flag_interp": [True], "issuer": ["DE"]})  # be_zc hors [-1, 5]
+    ns = pd.DataFrame({"date": [d], "tenor": ["10y"], "ns_n_bonds": [3]})
+    qc = pd.DataFrame({"date": [d], "isin": ["X"], "err_bp": [0.1], "ok": [True]})
+    monkeypatch.setattr(B, "_load_raw", lambda: {"linkers": None, "bbk_sv": pd.DataFrame({"date": [d]})})
+    monkeypatch.setattr(B, "bond_level", lambda raw: pd.DataFrame({"x": [1]}))
+    monkeypatch.setattr(B, "quote_consistency", lambda lk: qc)
+    monkeypatch.setattr(B, "interpolate_tenors", lambda bl, dates: be)
+    monkeypatch.setattr(B, "build_ns", lambda raw, dates: (ns, pd.DataFrame({"beta": [None]}), {}))
+    monkeypatch.setattr(B, "REPORT_DIR", tmp_path)
+    monkeypatch.setattr(B, "NS_FITS", tmp_path / "ns_fits.parquet")
+    monkeypatch.setattr(B, "PROCESSED", tmp_path / "breakeven.parquet")
+    with pytest.raises(ValueError, match="be_zc"):
+        B.cmd_build()
+    assert not (tmp_path / "ns_fits.parquet").exists()
+    assert not (tmp_path / "ns_meta.json").exists()
+    assert not (tmp_path / "breakeven.parquet").exists()
