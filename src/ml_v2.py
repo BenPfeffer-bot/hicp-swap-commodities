@@ -1008,7 +1008,7 @@ def half_lines(target: str, hm: dict[int, pd.DataFrame]) -> list[str]:
     if w.empty:
         out.append("Aucun modèle ne bat la RW dans l'une ou l'autre moitié.")
     else:
-        out.append(f"Gains par moitié (DM < 0, p < 0,05) : " + ", ".join(
+        out.append("Gains par moitié (DM < 0, p < 0,05) : " + ", ".join(
             f"{r.model} {r.horizon} moitié {r.half} ({r.rmse_ratio_rw:.3f}, p={_fmt_p(r.dm_pvalue)}, Holm "
             f"{_fmt_p(r.holm)})" for r in w.itertuples()) + f" — Holm sur les {len(fam)} tests DM par moitié de la cible.")
         nl1 = w[(w.half == 2) & (w.horizon == "1") & w.model.isin(NONLINEAR)]

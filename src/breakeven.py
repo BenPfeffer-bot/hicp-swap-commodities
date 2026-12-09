@@ -645,7 +645,7 @@ def canonical_pair(d: pd.Timestamp, T: float, life: dict[str, tuple[pd.Timestamp
     paire plus large (artefact observé le 2023-09-13 : +91 bp sur le 5y) : la valeur est NaN.
     """
     alive = {i: (pd.Timestamp(BONDS[i]["maturity"]) - d).days / 365.25
-             for i, (f, l) in life.items() if f <= d <= l}
+             for i, (first, last) in life.items() if first <= d <= last}
     lo = [i for i, r in alive.items() if r < T]
     hi = [i for i, r in alive.items() if r > T]
     if not lo or not hi:
