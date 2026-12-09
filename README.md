@@ -18,17 +18,11 @@ Détails : `reports/stats/summary_v2.md`, `reports/ml/summary_v2.md`, hypothèse
 ```bash
 uv sync
 cp .env.example .env              # puis renseigner FRED_API_KEY (clé gratuite sur fred.stlouisfed.org)
-uv run python -m src.data_market fetch
-uv run python -m src.data_macro fetch && uv run python -m src.data_macro calendar && uv run python -m src.surprise build
-uv run python -m src.breakeven fetch && uv run python -m src.breakeven build
-uv run python -m src.flash_vintages fetch && uv run python -m src.flash_vintages build && uv run python -m src.surprise build
-uv run python -m src.data_controls fetch
-uv run python -m src.panel build
-uv run python -m src.stats && uv run python -m src.stats_v2 && uv run python -m src.stats_v2 summary
-uv run python -m src.ml run && uv run python -m src.ml summary
-uv run python -m src.ml_v2 run --target be_10y && uv run python -m src.ml_v2 summary
-uv run pytest -q
+scripts/reproduce.sh              # fetch → panel → stats → ML → tests, dans l'ordre
+scripts/reproduce.sh --from panel # repart des données déjà en cache
 ```
+
+Le script s'arrête à la première erreur. Les étapes et leurs commandes sont listées dans `scripts/reproduce.sh`. Sans `data/`, `uv run pytest -q` saute les tests qui lisent les sorties du pipeline (marqueur `data`) ; `-m "not slow"` écarte ceux qui reconstruisent le panel.
 
 Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se retéléchargent depuis FRED, la BCE, Eurostat, la Bundesbank et Yahoo Finance, chacun sous ses propres conditions d'utilisation.
 
