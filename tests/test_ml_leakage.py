@@ -128,8 +128,10 @@ def test_release_calendar_feature_matches_rule():
 @pytest.mark.slow
 def test_c_build_panel_end_T_consistent(panel):
     """De bout en bout : panel reconstruit avec les seules données ≤ T → mêmes features ≤ T."""
+    from src import panel as P
     from src.panel import build_panel
 
+    need(P.BE_PATH, P.REL_PATH, P.MKT_DIR)
     T = pd.Timestamp("2023-06-30")
     pT = build_panel(end=T)
     X_T = ml.build_features(pT, "be_10y")
