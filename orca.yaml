@@ -1,0 +1,4 @@
+# .venv par worktree : uv sync est rapide (cache partagé, hardlinks).
+scripts:
+  setup: |
+    uv sync --quiet

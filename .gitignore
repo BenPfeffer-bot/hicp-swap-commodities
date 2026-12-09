@@ -12,3 +12,4 @@ reports/private/
 src/private/
 .team/private/
 reports/ml/.results_v2.lock
+reports/ml/*.parquet
