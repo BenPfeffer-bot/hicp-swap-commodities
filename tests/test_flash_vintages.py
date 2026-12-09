@@ -13,6 +13,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import need
 
 from src import flash_vintages as fv
 from src import surprise as sp
@@ -31,6 +32,7 @@ def cached_html(day: str) -> str:
     ("2019-02-01", "2019-01-01", 1.4, np.nan, np.nan, "title_only"),
     ("2025-10-01", "2025-09-01", 2.2, 2.3, -0.4, "ok"),
 ])
+@pytest.mark.data
 def test_parse_cached_pages(day, ref, head, core, energy, status):
     p = fv.parse_page(cached_html(day), pd.Timestamp(day))
     assert p.valid and p.parse_status == status
@@ -76,6 +78,7 @@ def test_non_inflation_pages_rejected(title):
     assert not p.valid and p.reason == "not_inflation"
 
 
+@pytest.mark.data
 @pytest.mark.parametrize("day", ["2026-10-29", "2026-10-30"])
 def test_cached_login_and_gdp_pages_rejected(day):
     """Pages réellement servies en HTTP 200 pour une date fausse (EU Login, PIB)."""
@@ -107,8 +110,7 @@ def test_wrong_reference_month_not_accepted(monkeypatch):
 # --- (c) cohérence releases.parquet --------------------------------------------------
 @pytest.fixture(scope="module")
 def releases() -> pd.DataFrame:
-    if not sp.RELEASES_PARQUET.exists():
-        pytest.fail("releases.parquet absent — lancer `uv run python -m src.surprise build`")
+    need(sp.RELEASES_PARQUET)
     return pd.read_parquet(sp.RELEASES_PARQUET)
 
 
@@ -128,8 +130,7 @@ def test_flash_released_before_final(releases):
 
 
 def test_flash_rows_match_vintages(releases):
-    if not fv.VINTAGES_PARQUET.exists():
-        pytest.skip("hicp_flash_vintages.parquet absent")
+    need(fv.VINTAGES_PARQUET)
     v = fv.load_vintages().set_index("ref_period")
     fl = releases[releases["vintage"] == "flash"]
     assert set(fl["indicator"]) <= set(sp.FLASH_COLUMNS)
@@ -142,9 +143,9 @@ def test_flash_rows_match_vintages(releases):
     assert len(fl) == n_expected
 
 
+@pytest.mark.data
 def test_vintages_schema():
-    if not fv.VINTAGES_PARQUET.exists():
-        pytest.skip("hicp_flash_vintages.parquet absent")
+    need(fv.VINTAGES_PARQUET)
     v = fv.load_vintages()
     assert list(v.columns) == fv.COLUMNS
     assert not v["ref_period"].duplicated().any()

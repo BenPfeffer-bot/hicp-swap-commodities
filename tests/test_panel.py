@@ -2,19 +2,20 @@
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import need
 
 from src import panel as P
 
 
 @pytest.fixture(scope="module")
 def full() -> pd.DataFrame:
+    need(P.BE_PATH, P.REL_PATH, P.MKT_DIR)
     return P.build_panel()
 
 
 @pytest.fixture(scope="module")
 def saved() -> pd.DataFrame:
-    if not P.PANEL_PATH.exists():
-        pytest.skip("panel.parquet absent : lancer `uv run python -m src.panel build`")
+    need(P.PANEL_PATH)
     return pd.read_parquet(P.PANEL_PATH)
 
 

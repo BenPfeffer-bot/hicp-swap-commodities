@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import need
 
 from src import data_controls as C
 from src import panel as P
@@ -9,13 +10,13 @@ from src import panel as P
 
 @pytest.fixture(scope="module")
 def ctrl() -> pd.DataFrame:
-    if not C.OUT.exists():
-        pytest.skip("controls.parquet absent : lancer `uv run python -m src.data_controls fetch`")
+    need(C.OUT)
     return C.load_controls()
 
 
 @pytest.fixture(scope="module")
 def panel() -> pd.DataFrame:
+    need(P.BE_PATH, P.REL_PATH, P.MKT_DIR)
     return P.build_panel()
 
 
@@ -43,6 +44,7 @@ def test_nominal_plausible(ctrl):
     assert 1.5 < n10.loc["2023-10-01":"2023-10-31"].mean() < 3.5
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("key", ["us_be10y", "us_be5y", "vix"])
 def test_us_lagged_one_target_day(ctrl, panel, key):
     """x_l1(t) = dernière valeur New York datée ≤ jour TARGET précédent (ffill ≤ 3 jours)."""
@@ -68,6 +70,7 @@ def test_us_lagged_one_target_day(ctrl, panel, key):
     assert (col[diff] != same[diff]).mean() > 0.9
 
 
+@pytest.mark.slow
 def test_lagged_change_is_lagged(panel):
     d = panel["d_us_be10y"]  # contemporain (v1)
     dl = panel["d_us_be10y_l1"]
@@ -76,6 +79,7 @@ def test_lagged_change_is_lagged(panel):
     np.testing.assert_allclose(dl[ok].iloc[1:].values[:500], d.shift(1)[ok].iloc[1:].values[:500], atol=1e-9)
 
 
+@pytest.mark.slow
 def test_nominal_not_forward_filled(ctrl, panel):
     n = ctrl.loc[ctrl["series"] == "de_nom10y"].set_index("date")["value"]
     p = panel["de_nom10y"].dropna()
@@ -83,9 +87,25 @@ def test_nominal_not_forward_filled(ctrl, panel):
     np.testing.assert_allclose(p.values, n.reindex(p.index).values)
 
 
+@pytest.mark.slow
 def test_panel_has_controls(panel):
     for c in ("us_be10y_l1", "d_us_be10y_l1", "us_be5y_l1", "d_us_be5y_l1", "vix_l1", "d_vix_l1",
               "lp_eurusd_ny_l1", "r_eurusd_ny_l1", "lp_wti_l1", "r_wti_l1", "de_nom10y", "d_de_nom10y",
               "de_nom5y", "d_de_nom5y"):
         assert c in panel, c
         assert panel[c].notna().mean() > 0.9, c
+
+
+def test_fetch_reports_conflicting_duplicates(tmp_path, monkeypatch, capsys):
+    """Même (series, date) avec deux valeurs : on garde la dernière, mais on le signale."""
+    d = pd.Timestamp("2020-01-02")
+    pd.DataFrame({"date": [d], "value": [1.0]}).to_parquet(tmp_path / "us_be5y.parquet")
+    monkeypatch.setattr(C, "RAW_DIR", tmp_path)
+    monkeypatch.setattr(C, "OUT", tmp_path / "controls.parquet")
+    monkeypatch.setattr(C, "ROOT", tmp_path)
+    monkeypatch.setattr(C, "FRED", [C.Ctrl("us_be5y", "T5YIE", "%", True, "")])
+    monkeypatch.setattr(C, "nominal_de", lambda: pd.DataFrame(
+        {"date": [d], "series": ["us_be5y"], "value": [2.0], "unit": "%", "source": "x", "after_bbk": True}))
+    out = C.fetch()
+    assert len(out) == 1 and out["value"].iloc[0] == 2.0
+    assert "1 (series, date)" in capsys.readouterr().err
