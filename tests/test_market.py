@@ -4,8 +4,11 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from conftest import need
 
 from src.data_market import RAW_DIR, SERIES
+
+pytestmark = pytest.mark.data
 
 US_BE_KEYS = {"us_be5y", "us_be10y"}
 COMMODITY_KEYS = {
@@ -20,8 +23,7 @@ COMMODITY_KEYS = {
 
 def _load(key: str) -> pd.DataFrame:
     path = RAW_DIR / f"{key}.parquet"
-    if not path.exists():
-        pytest.skip(f"{path.name} absent : lancer `python -m src.data_market fetch`")
+    need(path)
     return pd.read_parquet(path)
 
 
@@ -69,6 +71,7 @@ def test_us_breakevens_finite_only():
 
 @pytest.mark.parametrize("commodity", list(COMMODITY_KEYS))
 def test_each_commodity_covered(commodity):
+    need(RAW_DIR)
     present = [k for k in COMMODITY_KEYS[commodity] if (RAW_DIR / f"{k}.parquet").exists()]
     assert present, f"aucune série pour {commodity}"
 

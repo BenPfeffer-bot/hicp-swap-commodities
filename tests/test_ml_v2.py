@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import need
 
 from src import ml, ml_v2
 
@@ -20,6 +21,7 @@ LABELS = ["1", "5", "21", "1w"]
 
 @pytest.fixture(scope="module")
 def panel() -> pd.DataFrame:
+    need(ml_v2.PANEL_PATH)
     return ml_v2.load_panel()
 
 
@@ -292,6 +294,7 @@ def _audit_checks():
     return mod
 
 
+@pytest.mark.data
 def test_fix_holm_and_clark_west_match_audit():
     """C3 : Holm et Clark-West de `cmd_summary` = ceux de l'audit (checks.py)."""
     ck = _audit_checks()

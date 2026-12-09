@@ -28,7 +28,6 @@ import statsmodels.api as sm  # noqa: E402
 from scipy import stats as sps  # noqa: E402
 from statsmodels.stats.multitest import multipletests  # noqa: E402
 
-from src import panel as P  # noqa: E402
 from src import stats as S  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]

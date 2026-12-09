@@ -25,6 +25,8 @@ import numpy as np
 import pandas as pd
 import requests
 
+from src.schema import BREAKEVEN, check_frame
+
 ROOT = Path(__file__).resolve().parents[1]
 REPORT_DIR = ROOT / ".team" / "reports" / "breakeven"
 PROBE_JSON = REPORT_DIR / "probe.json"
@@ -645,7 +647,7 @@ def canonical_pair(d: pd.Timestamp, T: float, life: dict[str, tuple[pd.Timestamp
     paire plus large (artefact observé le 2023-09-13 : +91 bp sur le 5y) : la valeur est NaN.
     """
     alive = {i: (pd.Timestamp(BONDS[i]["maturity"]) - d).days / 365.25
-             for i, (f, l) in life.items() if f <= d <= l}
+             for i, (first, last) in life.items() if first <= d <= last}
     lo = [i for i, r in alive.items() if r < T]
     hi = [i for i, r in alive.items() if r > T]
     if not lo or not hi:
@@ -703,6 +705,7 @@ def cmd_build() -> int:
     ns, fits, meta = build_ns(raw, dates)
     be = be.merge(ns, on=["date", "tenor"], how="left", validate="one_to_one")
     be["ns_n_bonds"] = be["ns_n_bonds"].fillna(0).astype("int64")
+    check_frame(be, BREAKEVEN)
     fits.assign(beta=fits["beta"].apply(lambda b: None if b is None else [float(x) for x in b])).to_parquet(NS_FITS, index=False)
     (REPORT_DIR / "ns_meta.json").write_text(json.dumps(meta, indent=2))
     PROCESSED.parent.mkdir(parents=True, exist_ok=True)

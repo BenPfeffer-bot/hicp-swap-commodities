@@ -179,8 +179,9 @@ def fetch_all(refresh: bool = False) -> None:
             else:
                 raise ValueError(f"source inconnue: {r.source}")
         except Exception as exc:  # noqa: BLE001 — on agrège puis exit != 0
-            failures.append(f"{r.key}: {exc}")
-            print(f"ÉCHEC      {r.key}: {exc}")
+            err = f"{type(exc).__name__}: {re.sub(r'api_key=\w+', 'api_key=***', str(exc))}"  # URL avec la clé FRED
+            failures.append(f"{r.key}: {err}")
+            print(f"ÉCHEC      {r.key}: {err}")
             continue
         df.to_parquet(path, index=False)
         print(f"téléchargé {r.key}: {len(df)} lignes")
