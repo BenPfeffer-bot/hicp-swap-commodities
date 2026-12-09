@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import need
 
 from src import ml
 
@@ -20,6 +21,7 @@ TARGETS = ["be_10y", "be_5y"]
 
 @pytest.fixture(scope="module")
 def panel() -> pd.DataFrame:
+    need(ml.PANEL_PATH)
     return ml.load_panel()
 
 
@@ -105,6 +107,7 @@ def test_no_negative_shift_in_source():
     assert not re.findall(r"shift\(\s*-", src)
 
 
+@pytest.mark.data
 def test_release_calendar_feature_matches_rule():
     """La feature de calendrier ne dépend que de la date et colle aux dates du flash EA datées par règle.
 
@@ -112,6 +115,7 @@ def test_release_calendar_feature_matches_rule():
     date exacte, qui s'écarte de la règle pour ~40 % des mois (souvent publication un jour plus tard) :
     la feature reste une approximation sans look-ahead, on ne la compare donc qu'aux dates par règle.
     """
+    need(ml.ROOT / "data/processed/releases.parquet")
     rel = pd.read_parquet(ml.ROOT / "data/processed/releases.parquet")
     sel = (rel.indicator == "hicp_ea_flash_headline") & (rel.date_source == "rule")
     f = pd.DatetimeIndex(pd.to_datetime(rel.loc[sel, "release_date"])).as_unit("ns")
@@ -121,6 +125,7 @@ def test_release_calendar_feature_matches_rule():
     assert (s == 0).mean() > 0.95
 
 
+@pytest.mark.slow
 def test_c_build_panel_end_T_consistent(panel):
     """De bout en bout : panel reconstruit avec les seules données ≤ T → mêmes features ≤ T."""
     from src.panel import build_panel

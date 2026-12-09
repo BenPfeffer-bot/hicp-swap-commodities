@@ -5,18 +5,20 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import need
 
 from src import breakeven as B
 
 
 @pytest.fixture(scope="module")
 def be() -> pd.DataFrame:
-    assert B.PROCESSED.exists(), "lancer `uv run python -m src.breakeven build`"
+    need(B.PROCESSED)
     return pd.read_parquet(B.PROCESSED)
 
 
 @pytest.fixture(scope="module")
 def quotes() -> pd.DataFrame:
+    need(B.RAW_FILES["linkers"])
     lk = pd.read_parquet(B.RAW_FILES["linkers"])
     return lk[lk["item"] == "KCP"][["date", "isin"]]
 
@@ -70,8 +72,10 @@ def test_hicp_known_month_has_no_lookahead():
         assert m + pd.DateOffset(months=2) <= d
 
 
+@pytest.mark.data
 def test_coupons_match_bundesbank_yields():
     """Rendement ISMA recalculé depuis le prix clean ≈ rendement publié (REN) : valide coupons et convention."""
+    need(B.RAW_FILES["linkers"])
     lk = pd.read_parquet(B.RAW_FILES["linkers"])
     qc = B.quote_consistency(lk)
     assert (qc.groupby("isin")["err_bp"].apply(lambda e: e.abs().median()) < 0.5).all()
@@ -79,6 +83,7 @@ def test_coupons_match_bundesbank_yields():
 
 
 def test_no_value_built_from_inconsistent_quotes(be):
+    need(B.REPORT_DIR / "quote_consistency.parquet")
     qc = pd.read_parquet(B.REPORT_DIR / "quote_consistency.parquet")
     bad = set(map(tuple, qc.loc[~qc["ok"], ["date", "isin"]].itertuples(index=False)))
     used = be.dropna(subset=["be_zc"])

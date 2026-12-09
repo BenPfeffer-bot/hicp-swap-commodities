@@ -15,6 +15,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import need
 
 from src import data_macro as dm
 from src import surprise as sp
@@ -25,14 +26,14 @@ SEED = 20261130
 
 @pytest.fixture(scope="module")
 def releases() -> pd.DataFrame:
-    if not sp.RELEASES_PARQUET.exists():
-        pytest.fail("releases.parquet absent — lancer `uv run python -m src.surprise build`")
+    need(sp.RELEASES_PARQUET)
     return pd.read_parquet(sp.RELEASES_PARQUET)
 
 
 @pytest.fixture(scope="module")
 def calendar() -> pd.DataFrame:
     """Calendrier utilisé par le build (vintages flash HICP EA substituées)."""
+    need(dm.CALENDAR_PARQUET)
     return sp.load_calendar()
 
 

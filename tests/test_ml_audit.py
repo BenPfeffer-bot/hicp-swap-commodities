@@ -11,6 +11,7 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import need
 
 from src import ml_v2
 
@@ -34,6 +35,7 @@ class _SequentialParallel:
 
 @pytest.fixture(scope="module")
 def smoke(tmp_path_factory):
+    need(ml_v2.PANEL_PATH)
     out = tmp_path_factory.mktemp("ml_v2_smoke")
     full = ml_v2.load_panel()
     panel = full.loc[START:END].copy()
