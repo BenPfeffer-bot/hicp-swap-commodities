@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 from dataclasses import dataclass
 from datetime import date
@@ -169,8 +170,9 @@ def fetch_all() -> None:
             else:
                 raise ValueError(f"source inconnue: {s.source}")
         except Exception as exc:  # noqa: BLE001 - on remonte tout échec
-            failures.append(f"{s.key}: {exc}")
-            print(f"{s.key}: ERREUR {exc}", file=sys.stderr)
+            err = f"{type(exc).__name__}: {re.sub(r'api_key=\w+', 'api_key=***', str(exc))}"  # URL avec la clé FRED
+            failures.append(f"{s.key}: {err}")
+            print(f"{s.key}: ERREUR {err}", file=sys.stderr)
             continue
         if df.empty:
             failures.append(f"{s.key}: aucune observation")
