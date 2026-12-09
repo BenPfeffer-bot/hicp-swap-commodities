@@ -705,9 +705,9 @@ def cmd_build() -> int:
     ns, fits, meta = build_ns(raw, dates)
     be = be.merge(ns, on=["date", "tenor"], how="left", validate="one_to_one")
     be["ns_n_bonds"] = be["ns_n_bonds"].fillna(0).astype("int64")
+    check_frame(be, BREAKEVEN)
     fits.assign(beta=fits["beta"].apply(lambda b: None if b is None else [float(x) for x in b])).to_parquet(NS_FITS, index=False)
     (REPORT_DIR / "ns_meta.json").write_text(json.dumps(meta, indent=2))
-    check_frame(be, BREAKEVEN)
     PROCESSED.parent.mkdir(parents=True, exist_ok=True)
     be.to_parquet(PROCESSED, index=False)
     cov = be.groupby("tenor").apply(lambda g: g.loc[g["date"] >= pd.Timestamp(L1_TENORS[int(g.name[:-1])]),
