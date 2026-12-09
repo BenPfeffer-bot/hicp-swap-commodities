@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import need
 
 from src import stats as S
 from src import stats_v2 as V
@@ -9,6 +10,7 @@ from src import stats_v2 as V
 
 @pytest.fixture(scope="module")
 def panel() -> pd.DataFrame:
+    need(S.P.PANEL_PATH)
     return S.load_panel()
 
 

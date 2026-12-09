@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import need
 
 from src import breakeven as B
 
@@ -105,7 +106,7 @@ def test_fisher_exact():
 # ---------------------------------------------------------------- sur le fichier produit
 @pytest.fixture(scope="module")
 def be() -> pd.DataFrame:
-    assert B.PROCESSED.exists(), "lancer `uv run python -m src.breakeven build`"
+    need(B.PROCESSED)
     return pd.read_parquet(B.PROCESSED)
 
 
@@ -120,6 +121,7 @@ def test_ns_nan_rules_on_file(be):
     assert (has["ns_rmse_bp"] <= B.NS_RMSE_MAX_BP).all()
     for T, start in B.L1_TENORS.items():
         assert (has.loc[has["tenor"] == f"{T}y", "date"] >= pd.Timestamp(start)).all()
+    need(B.NS_FITS)
     fits = pd.read_parquet(B.NS_FITS).set_index("date")
     for r in has.itertuples(index=False):
         T = int(r.tenor[:-1])

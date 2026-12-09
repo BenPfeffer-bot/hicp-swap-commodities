@@ -23,6 +23,10 @@ dependencies = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "data: lit les sorties du pipeline (data/, .team/reports/) ; skip si absentes",
+    "slow: reconstruit le panel (build_panel)",
+]
 
 [dependency-groups]
 dev = [
