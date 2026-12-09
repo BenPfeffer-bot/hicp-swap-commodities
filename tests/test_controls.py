@@ -94,3 +94,18 @@ def test_panel_has_controls(panel):
               "de_nom5y", "d_de_nom5y"):
         assert c in panel, c
         assert panel[c].notna().mean() > 0.9, c
+
+
+def test_fetch_reports_conflicting_duplicates(tmp_path, monkeypatch, capsys):
+    """Même (series, date) avec deux valeurs : on garde la dernière, mais on le signale."""
+    d = pd.Timestamp("2020-01-02")
+    pd.DataFrame({"date": [d], "value": [1.0]}).to_parquet(tmp_path / "us_be5y.parquet")
+    monkeypatch.setattr(C, "RAW_DIR", tmp_path)
+    monkeypatch.setattr(C, "OUT", tmp_path / "controls.parquet")
+    monkeypatch.setattr(C, "ROOT", tmp_path)
+    monkeypatch.setattr(C, "FRED", [C.Ctrl("us_be5y", "T5YIE", "%", True, "")])
+    monkeypatch.setattr(C, "nominal_de", lambda: pd.DataFrame(
+        {"date": [d], "series": ["us_be5y"], "value": [2.0], "unit": "%", "source": "x", "after_bbk": True}))
+    out = C.fetch()
+    assert len(out) == 1 and out["value"].iloc[0] == 2.0
+    assert "1 (series, date)" in capsys.readouterr().err

@@ -131,6 +131,10 @@ def fetch(refresh: bool = False) -> pd.DataFrame:
     parts.append(nominal_de())
     out = pd.concat(parts, ignore_index=True)
     out["date"] = pd.to_datetime(out["date"]).dt.as_unit("ns")
+    conflicts = int((out.groupby(["series", "date"])["value"].nunique() > 1).sum())
+    if conflicts:
+        print(f"ATTENTION : {conflicts} (series, date) avec des valeurs différentes ; la dernière est gardée",
+              file=sys.stderr)
     out = (out.sort_values(["series", "date"]).drop_duplicates(["series", "date"], keep="last")
            [["date", "series", "value", "unit", "source", "after_bbk"]].reset_index(drop=True))
     check_frame(out, CONTROLS)
