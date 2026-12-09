@@ -20,6 +20,14 @@ dependencies = [
     "yfinance>=1.8.0",
 ]
 
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# Règles classiques (pyflakes, erreurs, imports) ; les défauts élargis des versions récentes de ruff
+# remontent ~160 points de style que la vague 1 ne corrige pas.
+select = ["E4", "E7", "E9", "F", "I"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
@@ -31,4 +39,5 @@ markers = [
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
 ]
