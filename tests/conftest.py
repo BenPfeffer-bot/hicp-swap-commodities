@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -12,10 +13,12 @@ SLOW_FIXTURES = {"full"}
 
 
 def need(*paths: Path) -> None:
-    """Skip le test si une sortie du pipeline manque (clone neuf, CI)."""
+    """Skip le test si une sortie du pipeline manque (clone neuf, CI) ; échec si REQUIRE_DATA=1."""
     missing = [Path(p) for p in paths if not Path(p).exists()]
     if missing:
         names = ", ".join(str(p.relative_to(ROOT)) for p in missing)
+        if os.environ.get("REQUIRE_DATA") == "1":
+            pytest.fail(f"absent alors que REQUIRE_DATA=1 : {names}")
         pytest.skip(f"absent : {names} — lancer scripts/reproduce.sh")
 
 

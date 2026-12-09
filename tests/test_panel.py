@@ -15,8 +15,7 @@ def full() -> pd.DataFrame:
 
 @pytest.fixture(scope="module")
 def saved() -> pd.DataFrame:
-    if not P.PANEL_PATH.exists():
-        pytest.skip("panel.parquet absent : lancer `uv run python -m src.panel build`")
+    need(P.PANEL_PATH)
     return pd.read_parquet(P.PANEL_PATH)
 
 

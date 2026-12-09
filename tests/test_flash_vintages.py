@@ -130,8 +130,7 @@ def test_flash_released_before_final(releases):
 
 
 def test_flash_rows_match_vintages(releases):
-    if not fv.VINTAGES_PARQUET.exists():
-        pytest.skip("hicp_flash_vintages.parquet absent")
+    need(fv.VINTAGES_PARQUET)
     v = fv.load_vintages().set_index("ref_period")
     fl = releases[releases["vintage"] == "flash"]
     assert set(fl["indicator"]) <= set(sp.FLASH_COLUMNS)
@@ -146,8 +145,7 @@ def test_flash_rows_match_vintages(releases):
 
 @pytest.mark.data
 def test_vintages_schema():
-    if not fv.VINTAGES_PARQUET.exists():
-        pytest.skip("hicp_flash_vintages.parquet absent")
+    need(fv.VINTAGES_PARQUET)
     v = fv.load_vintages()
     assert list(v.columns) == fv.COLUMNS
     assert not v["ref_period"].duplicated().any()
