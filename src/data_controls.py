@@ -29,6 +29,8 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
+from src.schema import CONTROLS, check_frame
+
 ROOT = Path(__file__).resolve().parents[1]
 RAW_DIR = ROOT / "data/raw/controls"
 NOMINAL = ROOT / "data/raw/nominal/bbk_svensson.parquet"
@@ -131,6 +133,7 @@ def fetch(refresh: bool = False) -> pd.DataFrame:
     out["date"] = pd.to_datetime(out["date"]).dt.as_unit("ns")
     out = (out.sort_values(["series", "date"]).drop_duplicates(["series", "date"], keep="last")
            [["date", "series", "value", "unit", "source", "after_bbk"]].reset_index(drop=True))
+    check_frame(out, CONTROLS)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     out.to_parquet(OUT, index=False)
     cov = out.groupby("series").agg(debut=("date", "min"), fin=("date", "max"), n=("value", "size"))
