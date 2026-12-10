@@ -26,7 +26,8 @@ def test_flat_curve_pillars_and_forwards_equal_the_flat_rate():
 
 def test_expected_index_carries_the_seasonal_factor():
     out = Z.curve_day(flat(2.0), LNS, base_month=1, i_base=100.0, i_next=100.0)
-    assert out["index_synth_hicpxt_1m"] == pytest.approx(100 * 1.02 ** (1 / 12) * np.exp(LNS[2] - LNS[1]))
+    assert "index_synth_hicpxt_1m" not in out  # B+1 déjà publié
+    assert out["index_synth_hicpxt_2m"] == pytest.approx(100 * 1.02 ** (2 / 12) * np.exp(LNS[3] - LNS[1]))
     assert out["index_synth_hicpxt_6m"] == pytest.approx(100 * 1.02 ** 0.5 * np.exp(LNS[7] - LNS[1]))
     assert out["index_synth_hicpxt_12m"] == pytest.approx(102.0)
     assert out["index_synth_hicpxt_120m"] == pytest.approx(100 * 1.02 ** 10)
@@ -94,15 +95,25 @@ def test_iota_is_subtracted_from_the_cash_breakeven():
     assert got["zc_synth_hicpxt_10y"] == pytest.approx(cash - 0.25)
 
 
-def test_load_fixings_keeps_only_revision_0_finals_in_base_2025(tmp_path):
-    csv = tmp_path / "f.csv"
-    csv.write_text("index_id,ref_month,base,value,vintage,revision,publisher,published_on,source_key,retrieved_on\n"
-                   "HICPXT_EA,2026-08,2015=100,132.82,final,0,EUROSTAT,,x,2026-11-30\n"
-                   "HICPXT_EA,2026-08,2025=100,103.66,final,0,EUROSTAT,,x,2026-11-30\n"
-                   "HICPXT_EA,2026-09,2025=100,104.29,final,0,EUROSTAT,,x,2026-11-30\n"
-                   "HICPXT_EA,2026-09,2025=100,104.30,revised,1,EUROSTAT,,x,2026-11-30\n")
+def test_load_fixings_splices_first_publications_into_base_2025(tmp_path):
+    head = "index_id,ref_month,base,value,vintage,revision,publisher,published_on,source_key,retrieved_on\n"
+    rows = [f"HICPXT_EA,2025-{m:02d},2015=100,{120 + m},final,0,EUROSTAT,,x,2026-11-30\n" for m in range(1, 13)]
+    rows += ["HICPXT_EA,2025-12,2015=100,999,revised,1,EUROSTAT,,x,2026-11-30\n",
+             "HICPXT_EA,2025-12,2025=100,77.0,final,0,EUROSTAT,,x,2026-11-30\n",  # série actuelle rebasée : ignorée
+             "HICPXT_EA,2026-01,2015=100,130.0,final,0,EUROSTAT,,x,2026-11-30\n",  # ancienne base après rebasage : ignorée
+             "HICPXT_EA,2026-01,2025=100,103.0,final,0,EUROSTAT,,x,2026-11-30\n"]
+    (csv := tmp_path / "f.csv").write_text(head + "".join(rows))
     s = Z.load_fixings(csv)
-    assert s.to_dict() == {pd.Timestamp("2026-08-01"): 103.66, pd.Timestamp("2026-09-01"): 104.29}
+    assert list(s.index) == list(pd.date_range("2025-01-01", "2026-01-01", freq="MS"))
+    assert s["2025"].mean() == pytest.approx(100.0)
+    assert s[pd.Timestamp("2025-12-01")] == pytest.approx(132 * 100 / 126.5)
+    assert s[pd.Timestamp("2026-01-01")] == 103.0
+
+
+def test_vendored_fixings_are_first_publications():
+    s = np.log(Z.load_fixings())
+    # Nov. 2018 : −19,2 bp en première publication (104,30 → 104,10), −56,6 bp dans la série révisée.
+    assert s[pd.Timestamp("2018-11-01")] - s[pd.Timestamp("2018-10-01")] == pytest.approx(np.log(104.10 / 104.30))
 
 
 def test_vendored_fixings_match_sources_toml():

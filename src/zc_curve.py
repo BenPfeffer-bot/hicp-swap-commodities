@@ -15,14 +15,15 @@ from src import breakeven as B
 
 VENDOR = B.ROOT / "vendor"
 FIXINGS = VENDOR / "iice" / "HICPXT_EA.csv"
-FIXINGS_BASE = "2025=100"
+# Base 2025=100 publiée à partir de 2026-01 ; avant, ses lignes « révision 0 » sont la série actuelle rebasée.
+REBASE_MONTH = pd.Timestamp("2026-01-01")
 BOND_LEVEL = B.REPORT_DIR / "bond_level.parquet"
 
 PILLARS = (1, 2, 5, 10)
 # Écart swap − cash (bp) par pilier. 0 par défaut : sans cotation ZCIS publique, aucune valeur à calibrer.
 IOTA_BP = {1: 0.0, 2: 0.0, 5: 0.0, 10: 0.0}
 FORWARDS = ((1, 2), (2, 5), (5, 10))
-INDEX_MONTHS = (*range(1, 25), 60, 120)
+INDEX_MONTHS = (*range(2, 25), 60, 120)  # B+1 = L est déjà publié : pas de valeur de modèle pour k = 1
 SEASONAL_YEARS = 10
 SNAPSHOTS = {"hicpxt_zc_synth_curve": "hicpxt_zc_synth_curve.csv",
              "hicpxt_zc_synth_forwards": "hicpxt_zc_synth_forwards.csv",
@@ -32,13 +33,21 @@ PREFIXES = {"hicpxt_zc_synth_curve": ("zc_", "index_", "extrap_"), "hicpxt_zc_sy
 
 
 def load_fixings(path: Path = FIXINGS) -> pd.Series:
-    """Fixings HICPxT publiés en premier (final, révision 0), base 2025=100, indexés par 1er du mois."""
+    """Fixings HICPxT publiés en premier (final, révision 0), indexés par 1er du mois, exprimés en base 2025=100.
+
+    Base 2015=100 jusqu'à 2025-12, base 2025=100 ensuite ; la partie 2015 est remise en base 2025 par un
+    facteur constant (100 / moyenne 2025), qui ne change ni les variations mensuelles ni les ratios.
+    """
     f = pd.read_csv(path, dtype=str)
-    f = f[(f["vintage"] == "final") & (f["revision"] == "0") & (f["base"] == FIXINGS_BASE)]
-    s = pd.Series(f["value"].astype(float).to_numpy(), index=pd.PeriodIndex(f["ref_month"], freq="M").to_timestamp())
-    if s.index.duplicated().any():
-        raise ValueError(f"{path.name} : plusieurs fixings révision 0 pour un même mois")
-    return s.sort_index()
+    f = f[(f["vintage"] == "final") & (f["revision"] == "0")]
+    by_base = {b: pd.Series(g["value"].astype(float).to_numpy(), index=pd.PeriodIndex(g["ref_month"], freq="M")
+                            .to_timestamp()).sort_index() for b, g in f.groupby("base")}
+    for b, s in by_base.items():
+        if s.index.duplicated().any():
+            raise ValueError(f"{path.name} : plusieurs fixings révision 0 pour un même mois en base {b}")
+    old, new = by_base["2015=100"], by_base["2025=100"]
+    old = old[old.index < REBASE_MONTH]
+    return pd.concat([old * 100 / old["2025"].mean(), new[new.index >= REBASE_MONTH]])
 
 
 def cash_pillars(bl: pd.DataFrame) -> pd.DataFrame:
