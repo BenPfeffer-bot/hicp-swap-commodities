@@ -2,6 +2,7 @@ data/work/
 .env
 data/raw/
 data/processed/
+data/snapshots/
 .venv/
 __pycache__/
 *.pyc

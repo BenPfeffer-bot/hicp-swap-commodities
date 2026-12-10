@@ -14,10 +14,13 @@ CGU) ne sont pas contournées : elles sont notées ko avec la raison.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
+import subprocess
 import sys
+import tomllib
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -685,6 +688,40 @@ def interpolate_tenors(bl: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFram
     return pd.DataFrame(out)
 
 
+SNAPSHOT_DIR = ROOT / "data" / "snapshots"
+SNAPSHOT_KEY = "hicp_breakeven_de"
+
+
+def write_snapshot(be: pd.DataFrame, out_dir: Path = SNAPSHOT_DIR, inputs: list[Path] | None = None) -> Path:
+    """be_zc en table longue d'observations (colonnes d'inflation_model.observations + provenance) et entrée SOURCES.toml."""
+    inputs = sorted(RAW_FILES.values()) if inputs is None else inputs
+    h = hashlib.sha256()
+    for p in inputs:
+        h.update(Path(p).read_bytes())
+    obs = be.dropna(subset=["be_zc"])
+    ref = pd.to_datetime(obs["date"]).dt.normalize()
+    # shortcut: heure de publication Bundesbank non mesurée (A11) ; minuit Berlin du lendemain, à affiner après A11.
+    at = (ref + pd.Timedelta(days=1)).dt.tz_localize("Europe/Berlin").dt.tz_convert("UTC")
+    built = datetime.now(timezone.utc)
+    snap = pd.DataFrame({"series_id": "be_zc_de_" + obs["tenor"], "ref_period": ref.dt.date, "value": obs["be_zc"],
+                         "available_at": at, "source_key": SNAPSHOT_KEY, "vintage": built.date().isoformat(),
+                         "sha256": h.hexdigest()}).sort_values(["series_id", "ref_period"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "breakeven_observations.csv"
+    tmp = path.with_suffix(".tmp")
+    snap.to_csv(tmp, index=False)
+    tmp.replace(path)
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    toml = out_dir / "SOURCES.toml"
+    sources = tomllib.loads(toml.read_text()) if toml.exists() else {}
+    sources[SNAPSHOT_KEY] = {"repo": "BenPfeffer-bot/hicp-swap-commodities", "commit": commit or "unknown",
+                             "path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                             "rows": len(snap), "built_at": built.isoformat(timespec="seconds")}
+    toml.write_text("\n".join(f"[{k}]\n" + "".join(f"{f} = {json.dumps(v)}\n" for f, v in e.items())
+                              for k, e in sources.items()))
+    return path
+
+
 def cmd_build() -> int:
     raw = _load_raw()
     bl = bond_level(raw)
@@ -710,6 +747,8 @@ def cmd_build() -> int:
     (REPORT_DIR / "ns_meta.json").write_text(json.dumps(meta, indent=2))
     PROCESSED.parent.mkdir(parents=True, exist_ok=True)
     be.to_parquet(PROCESSED, index=False)
+    snap = write_snapshot(be)
+    print(f"écrit {snap.relative_to(ROOT)} et {(snap.parent / 'SOURCES.toml').relative_to(ROOT)}")
     cov = be.groupby("tenor").apply(lambda g: g.loc[g["date"] >= pd.Timestamp(L1_TENORS[int(g.name[:-1])]),
                                                      "be_zc"].notna().mean(), include_groups=False)
     print(f"écrit {PROCESSED.relative_to(ROOT)} : {len(be)} lignes ; couverture depuis le début de cible :",
