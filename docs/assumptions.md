@@ -42,3 +42,32 @@ Propriétaire : orchestrator. Les teammates proposent leurs sections via leur r�
 - Séries clôturant à New York (points morts US `T5YIE`/`T10YIE`, VIX, `DEXUSEU`, WTI) : entrent dans le panel décalées d'un jour ouvré TARGET (`*_l1`). VSTOXX sans source gratuite aux conditions claires : remplacé par le VIX.
 - Brent journalier rapporté avec et sans winsorisation 1/99 % (le 2020-04-21, Dated Brent −64 %, est très influent).
 - Les coefficients « avec contrôles » (point mort US, nominal DE) sont des effets partiels : ces contrôles portent en partie le même choc pétrolier, d'où des bornes basses du pass-through total.
+
+## Courbe ZC HICPxT synthétique (étape 2)
+
+Aucune cotation publique de swap HICPxT zéro-coupon : la courbe est **synthétique**, tirée du point mort cash des Bund€i, et ne doit pas être lue comme un prix de marché. Toutes ses séries portent `synth` dans leur nom. Code : `src/zc_curve.py`, commande `python -m src.zc_curve build` après `breakeven build`.
+
+Entrées :
+- `.team/reports/breakeven/bond_level.parquet` (écrit par `breakeven build`) : par (date, isin), `resid_y` et `b_sa`, point mort cash continu (%) corrigé de la saisonnalité.
+- `vendor/iice/HICPXT_EA.csv` : copie des fixings d'inflation-index-conventions-engine (commit et sha256 dans `vendor/SOURCES.toml`, vérifiés par un test). Seules les lignes `vintage = final`, `revision = 0`, base 2025=100 servent. Pas de dépendance au package iice.
+
+Notations, pour une date d'observation d : B = mois(d) − 3 (mois de base du swap) ; L = mois(d) − 2 = B + 1, dernier HICPxT connu (règle m+2) ; I_m le fixing du mois m ; ln S(c) le facteur saisonnier du mois calendaire c, moyenne centrée des Δln m/m sur les 10 ans connus à L (`breakeven.seasonal_logs(..., years=10)`).
+
+1. Piliers p ∈ {1, 2, 5, 10} ans. Point mort cash au pilier : interpolation linéaire de `b_sa` en durée résiduelle entre les titres cotés ce jour-là, valeur plate au-delà du titre le plus court ou le plus long (série `extrap_synth_hicpxt_{p}y` = 1). Pas de valeur si un titre en vie (entre sa première et sa dernière cotation retenue) manque ce jour-là, ou s'il reste moins de 2 titres.
+2. Taux continu corrigé : z_p = ln(1 + expm1(b_sa,p) − ι_p). ι_p (`IOTA_BP`) est l'écart swap − cash par pilier, constante documentée, 0 par défaut : aucune donnée n'est inventée.
+3. Courbe z(t), t en années depuis B : linéaire entre piliers, plate au-delà.
+4. Indice attendu : ln Î(B+k) = ln I_B + z(k/12)·k/12 + ln S(B+k) − ln S(B).
+5. Taux ZC (annuel) : zc_p = (Î(B+12p) / I_B)^(1/p) − 1. Pour un pilier en années entières, base et fixing final tombent le même mois calendaire : le terme saisonnier s'annule et zc_p = point mort cash − ι_p.
+6. Forward a → b : (Î(B+12b) / Î(B+12a))^(1/(b−a)) − 1, entre piliers consécutifs : 1y1y, 2y3y, 5y5y.
+7. Carry/roll 1 mois du pilier p, courbe inchangée : zc_p depuis la base du mois suivant moins zc_p d'aujourd'hui, avec zc_p(B+1) = (Î(B+1+12p) / I_{B+1})^(1/p) − 1 et I_{B+1} = I_L, le fixing publié. La saisonnalité y entre : le mois B+1 réalisé sort de la fenêtre, le mois B+1+12p attendu (même mois calendaire, saisonnalité estimée) y entre.
+
+Sorties dans `data/snapshots/`, même forme que l'étape 1 (`series_id, ref_period, value, available_at, source_key, vintage, sha256`, `ref_period` = date d'observation, `available_at` en UTC = minuit Berlin du lendemain), chacune avec son entrée dans `SOURCES.toml` :
+- `hicpxt_zc_synth_curve.csv` : `zc_synth_hicpxt_{p}y` (%), `extrap_synth_hicpxt_{p}y` (1 si le pilier est hors des titres cotés, 0 sinon) et `index_synth_hicpxt_{k}m`, indice attendu du mois B+k (base 2025=100), k = 1 à 24 puis 60 et 120.
+- `hicpxt_zc_synth_forwards.csv` : `fwd_synth_hicpxt_1y1y`, `_2y3y`, `_5y5y` (%).
+- `hicpxt_zc_synth_carry.csv` : `carry1m_synth_hicpxt_{p}y` (bp).
+
+Limites :
+- Le court terme est surtout extrapolé (mesuré le 2026-12-11 sur 3 205 dates, 2014-04 → 2026-12) : pilier 1y plat 92 % des jours, 2y 76 %, 5y 32 %, 10y jamais. Depuis le 2025-10-16 le titre le plus court est le 2030 (3,3 ans fin 2026) : 1y et 2y valent le point mort de ce titre et le 1y1y égale le 1y. Un forward n'est informatif que si ses deux piliers ont `extrap` = 0.
+- t est compté depuis B, la durée résiduelle du titre depuis la date de négociation : écart de 2 à 3 mois sur la position du pilier.
+- `b_sa` est désaisonnalisé avec 5 ans d'Eurostat (`breakeven build`), la courbe re-saisonnalise avec 10 ans d'iice : à pilier entier l'écart s'annule, sur les mois intermédiaires il reste de l'ordre du bp.
+- Prime de liquidité cash contre swap, convexité et indexation quotidienne des Bund€i ne sont pas modélisées au-delà de ι.
