@@ -28,6 +28,8 @@ Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se r
 
 `breakeven build` écrit aussi `data/snapshots/breakeven_observations.csv`, le `be_zc` en table longue d'observations (colonnes `series_id, ref_period, value, available_at` d'`inflation_model.observations`, plus `source_key`, `vintage` = date du dernier fetch, `sha256` des entrées brutes), et son entrée dans `data/snapshots/SOURCES.toml` (commit, sha256 du CSV). `available_at` est en UTC avec fuseau, alors qu'`inflation_model` stocke aujourd'hui l'heure de Paris sans fuseau : à la lecture, le convertir avec `pd.to_datetime(s).dt.tz_convert("Europe/Paris").dt.tz_localize(None)`. Un repo voisin recopie le CSV et vérifie ce sha256.
 
+`python -m src.zc_curve build` (après `breakeven build`) écrit une courbe zéro-coupon HICPxT **synthétique** dans le même format : taux par pilier 1y/2y/5y/10y, indices attendus mois par mois, forwards 1y1y/2y3y/5y5y et carry/roll 1 mois (`data/snapshots/hicpxt_zc_synth_*.csv`). Aucune cotation de swap publique n'existe : c'est le point mort cash des Bund€i moins un écart ι (0 par défaut) plus la saisonnalité estimée sur 10 ans de fixings recopiés d'iice (`vendor/iice/`, sha256 dans `vendor/SOURCES.toml`). Le court terme est le plus souvent extrapolé à plat, ce que signalent les séries `extrap_*`. Formules et limites : `docs/assumptions.md`.
+
 ## ML gelé (décision D7, 2026-12-11)
 
 Aucun modèle n'a battu la marche aléatoire : le ML sort de la CI et de `scripts/reproduce.sh`. Le code et les tests restent, à la demande :

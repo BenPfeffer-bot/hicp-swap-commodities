@@ -1,0 +1,8 @@
+# Instantanés recopiés d'autres repos (plan A8, forme 2). Un test vérifie chaque sha256.
+[iice_hicpxt_ea]
+repo = "BenPfeffer-bot/inflation-index-conventions-engine"
+commit = "ebd49971965778c8a4d1aabf40502b4246435ad1"
+source_path = "data/fixings/HICPXT_EA.csv"
+path = "iice/HICPXT_EA.csv"
+sha256 = "d3f6bc03e007b6189e0dd6e552393368f9c7233e1379cd209d22ead00e1c2d7a"
+copied_on = "2026-12-11"

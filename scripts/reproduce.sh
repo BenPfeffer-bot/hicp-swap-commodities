@@ -15,7 +15,8 @@ run_step() {
                uv run python -m src.data_macro calendar
                uv run python -m src.surprise build ;;
     breakeven) uv run python -m src.breakeven fetch
-               uv run python -m src.breakeven build ;;
+               uv run python -m src.breakeven build
+               uv run python -m src.zc_curve build ;;   # courbe ZC HICPxT synthétique
     flash)     uv run python -m src.flash_vintages fetch
                uv run python -m src.flash_vintages build
                uv run python -m src.surprise build ;;  # releases.parquet avec les vraies valeurs flash
