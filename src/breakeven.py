@@ -701,7 +701,8 @@ def write_snapshot(be: pd.DataFrame, out_dir: Path = SNAPSHOT_DIR, inputs: list[
 
 
 def write_observations(obs: pd.DataFrame, path: Path, key: str, inputs: list[Path], vintage_from: list[Path]) -> Path:
-    """obs (series_id, ref_period = date d'observation, value) -> CSV d'observations + entrée `key` du SOURCES.toml voisin.
+    """obs (series_id, ref_period = date d'observation, value[, available_at UTC]) -> CSV d'observations + entrée `key`
+    du SOURCES.toml voisin. Sans colonne available_at : minuit Berlin du lendemain de ref_period.
 
     sha256 sur `inputs` ; vintage = date du dernier fetch parmi `vintage_from`.
     """
@@ -712,6 +713,8 @@ def write_observations(obs: pd.DataFrame, path: Path, key: str, inputs: list[Pat
     ref = pd.to_datetime(obs["ref_period"]).dt.normalize()
     # shortcut: heure de publication Bundesbank non mesurée (A11) ; minuit Berlin du lendemain, à affiner après A11.
     at = (ref + pd.Timedelta(days=1)).dt.tz_localize("Europe/Berlin").dt.tz_convert("UTC")
+    if "available_at" in obs:
+        at = obs["available_at"]
     built = datetime.now(timezone.utc)
     snap = pd.DataFrame({"series_id": obs["series_id"], "ref_period": ref.dt.date, "value": obs["value"],
                          "available_at": at, "source_key": key, "vintage": vintage,
