@@ -1,0 +1,140 @@
+"""Courbe ZC HICPxT synthétique : courbe jouet calculable à la main, puis provenance des fixings vendus."""
+import hashlib
+import tomllib
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src import zc_curve as Z
+
+# Saisonnalité connue : ln S(c) = 0,01·cos(2π(c−1)/12), somme nulle sur l'année.
+LNS = pd.Series([0.01 * np.cos(2 * np.pi * (c - 1) / 12) for c in range(1, 13)], index=range(1, 13))
+
+
+def flat(rate_pct: float) -> np.ndarray:
+    return np.full(len(Z.PILLARS), np.log1p(rate_pct / 100))
+
+
+def test_flat_curve_pillars_and_forwards_equal_the_flat_rate():
+    out = Z.curve_day(flat(2.0), LNS, base_month=1, i_base=100.0, i_next=100.0 * 1.02 ** (1 / 12) * np.exp(LNS[2] - LNS[1]))
+    for p in Z.PILLARS:
+        assert out[f"zc_synth_hicpxt_{p}y"] == pytest.approx(2.0, abs=1e-12)
+    for name in ("1y1y", "2y3y", "5y5y"):
+        assert out[f"fwd_synth_hicpxt_{name}"] == pytest.approx(2.0, abs=1e-12)
+
+
+def test_expected_index_carries_the_seasonal_factor():
+    out = Z.curve_day(flat(2.0), LNS, base_month=1, i_base=100.0, i_next=100.0)
+    assert "index_synth_hicpxt_1m" not in out  # B+1 déjà publié
+    assert out["index_synth_hicpxt_2m"] == pytest.approx(100 * 1.02 ** (2 / 12) * np.exp(LNS[3] - LNS[1]))
+    assert out["index_synth_hicpxt_6m"] == pytest.approx(100 * 1.02 ** 0.5 * np.exp(LNS[7] - LNS[1]))
+    assert out["index_synth_hicpxt_12m"] == pytest.approx(102.0)
+    assert out["index_synth_hicpxt_120m"] == pytest.approx(100 * 1.02 ** 10)
+    assert {f"index_synth_hicpxt_{k}m" for k in Z.INDEX_MONTHS} <= set(out)
+
+
+def test_carry_is_zero_when_the_print_matches_the_curve_and_negative_when_above():
+    expected_next = 100 * 1.02 ** (1 / 12) * np.exp(LNS[2] - LNS[1])
+    out = Z.curve_day(flat(2.0), LNS, base_month=1, i_base=100.0, i_next=expected_next)
+    for p in Z.PILLARS:
+        assert out[f"carry1m_synth_hicpxt_{p}y"] == pytest.approx(0.0, abs=1e-9)
+    # Fixing de B+1 publié 0,1 % (en log) au-dessus de l'attendu : la base monte, le taux baisse.
+    out = Z.curve_day(flat(2.0), LNS, base_month=1, i_base=100.0, i_next=expected_next * np.exp(0.001))
+    for p in Z.PILLARS:
+        assert out[f"carry1m_synth_hicpxt_{p}y"] == pytest.approx(1e4 * 1.02 * np.expm1(-0.001 / p))
+
+
+def test_sloped_curve_forwards_and_roll():
+    z = np.log1p(np.array([1.0, 2.0, 2.0, 2.0]) / 100)  # 1y 1 %, puis 2 %
+    out = Z.curve_day(z, LNS, base_month=3, i_base=100.0, i_next=100.0 * 1.01 ** (1 / 12) * np.exp(LNS[4] - LNS[3]))
+    assert out["fwd_synth_hicpxt_1y1y"] == pytest.approx(100 * (1.02 ** 2 / 1.01 - 1))
+    assert out["fwd_synth_hicpxt_5y5y"] == pytest.approx(2.0)
+    # 1y : z(13/12) interpolé entre z(1) et z(2) ; base suivante au niveau attendu (1 % sur un mois).
+    z13 = z[0] + (z[1] - z[0]) / 12
+    roll = (z13 * 13 / 12 - z[0] / 12) - z[0]
+    assert out["carry1m_synth_hicpxt_1y"] == pytest.approx(1e4 * (np.expm1(z[0] + roll) - 0.01))
+
+
+def test_cash_pillars_interpolate_flat_extrapolate_and_skip_missing_bonds():
+    d1, d2, d3 = pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-07"])
+    day = {"isin": ["A", "B", "C"], "resid_y": [3.0, 6.0, 20.0], "b_sa": [1.0, 2.0, 2.5]}
+    bl = pd.concat([pd.DataFrame({"date": d, **day}) for d in (d1, d3)]
+                   + [pd.DataFrame({"date": d2, **day}).drop(index=1)])
+    cp = Z.cash_pillars(bl)
+    assert list(cp["date"]) == [d1, d3]  # B en vie mais absent le 2026-01-06 : pas de valeur
+    row = cp.iloc[0]
+    assert row[1] == pytest.approx(1.0) and row[2] == pytest.approx(1.0)  # plat sous le titre le plus court
+    assert row[5] == pytest.approx(1 + 2 / 3)
+    assert row[10] == pytest.approx(2.0 + 0.5 * 4 / 14)
+    assert (row["lo"], row["hi"]) == (3.0, 20.0)
+
+
+def test_build_uses_base_month_and_last_known_fixing():
+    months = pd.date_range("2000-01-01", "2026-12-01", freq="MS")
+    fix = pd.Series(100 * np.exp(0.0015 * np.arange(len(months))), index=months)
+    cp = pd.DataFrame({"date": [pd.Timestamp("2026-11-27")], 1: 2.0, 2: 2.0, 5: 2.0, 10: 2.0, "lo": 3.35, "hi": 19.4})
+    long = Z.build(cp, fix)
+    got = long.set_index("series_id")["value"]
+    assert got["zc_synth_hicpxt_1y"] == pytest.approx(100 * np.expm1(0.02))
+    # Base = août 2026 (novembre − 3) : l'indice attendu à 12 mois vaut I_B·(1 + zc 1y) à pilier entier.
+    assert got["index_synth_hicpxt_12m"] == pytest.approx(fix[pd.Timestamp("2026-08-01")] * (1 + got["zc_synth_hicpxt_1y"] / 100))
+    assert set(long["date"]) == {pd.Timestamp("2026-11-27")}
+    assert [got[f"extrap_synth_hicpxt_{p}y"] for p in Z.PILLARS] == [1.0, 1.0, 0.0, 0.0]
+
+
+def test_iota_is_subtracted_from_the_cash_breakeven():
+    months = pd.date_range("2000-01-01", "2026-12-01", freq="MS")
+    fix = pd.Series(100.0, index=months)
+    cp = pd.DataFrame({"date": [pd.Timestamp("2026-11-27")], 1: 1.0, 2: 1.0, 5: 1.0, 10: 1.0, "lo": 0.5, "hi": 20.0})
+    iota = {1: 0.0, 2: 0.0, 5: 10.0, 10: 25.0}
+    got = Z.build(cp, fix, iota_bp=iota).set_index("series_id")["value"]
+    cash = 100 * np.expm1(0.01)  # b_sa continu 1 % -> annuel
+    assert got["zc_synth_hicpxt_1y"] == pytest.approx(cash)
+    assert got["zc_synth_hicpxt_5y"] == pytest.approx(cash - 0.10)
+    assert got["zc_synth_hicpxt_10y"] == pytest.approx(cash - 0.25)
+
+
+def test_load_fixings_splices_first_publications_into_base_2025(tmp_path):
+    head = "index_id,ref_month,base,value,vintage,revision,publisher,published_on,source_key,retrieved_on\n"
+    rows = [f"HICPXT_EA,2025-{m:02d},2015=100,{120 + m},final,0,EUROSTAT,,x,2026-11-30\n" for m in range(1, 13)]
+    rows += ["HICPXT_EA,2025-12,2015=100,999,revised,1,EUROSTAT,,x,2026-11-30\n",
+             "HICPXT_EA,2025-12,2025=100,77.0,final,0,EUROSTAT,,x,2026-11-30\n",  # série actuelle rebasée : ignorée
+             "HICPXT_EA,2026-01,2015=100,130.0,final,0,EUROSTAT,,x,2026-11-30\n",  # ancienne base après rebasage : ignorée
+             "HICPXT_EA,2026-01,2025=100,103.0,final,0,EUROSTAT,,x,2026-11-30\n"]
+    (csv := tmp_path / "f.csv").write_text(head + "".join(rows))
+    s = Z.load_fixings(csv)
+    assert list(s.index) == list(pd.date_range("2025-01-01", "2026-01-01", freq="MS"))
+    assert s["2025"].mean() == pytest.approx(100.0)
+    assert s[pd.Timestamp("2025-12-01")] == pytest.approx(132 * 100 / 126.5)
+    assert s[pd.Timestamp("2026-01-01")] == 103.0
+
+
+def test_vendored_fixings_are_first_publications():
+    s = np.log(Z.load_fixings())
+    # Nov. 2018 : −19,2 bp en première publication (104,30 → 104,10), −56,6 bp dans la série révisée.
+    assert s[pd.Timestamp("2018-11-01")] - s[pd.Timestamp("2018-10-01")] == pytest.approx(np.log(104.10 / 104.30))
+
+
+def test_vendored_fixings_match_sources_toml():
+    entry = tomllib.loads((Z.VENDOR / "SOURCES.toml").read_text())["iice_hicpxt_ea"]
+    assert (Z.VENDOR / entry["path"]) == Z.FIXINGS
+    assert hashlib.sha256(Z.FIXINGS.read_bytes()).hexdigest() == entry["sha256"]
+    s = Z.load_fixings()
+    assert s.index.is_monotonic_increasing and len(s) >= 12 * 10 + 1
+
+
+def test_snapshots_have_observation_shape(tmp_path):
+    raw = tmp_path / "raw.parquet"
+    raw.write_bytes(b"raw")
+    long = pd.DataFrame({"date": pd.to_datetime(["2026-11-27"] * 3),
+                         "series_id": ["zc_synth_hicpxt_1y", "fwd_synth_hicpxt_1y1y", "carry1m_synth_hicpxt_1y"],
+                         "value": [2.0, 2.1, -0.5]})
+    paths = Z.write_snapshots(long, tmp_path / "snap", inputs=[raw], vintage_from=[raw])
+    assert sorted(p.name for p in paths) == sorted(Z.SNAPSHOTS.values())
+    sources = tomllib.loads((tmp_path / "snap" / "SOURCES.toml").read_text())
+    for p in paths:
+        df = pd.read_csv(p)
+        assert list(df.columns) == ["series_id", "ref_period", "value", "available_at", "source_key", "vintage", "sha256"]
+        assert len(df) == 1 and str(pd.to_datetime(df["available_at"]).dt.tz) == "UTC"
+        assert sources[df["source_key"].iloc[0]]["sha256"] == hashlib.sha256(p.read_bytes()).hexdigest()
