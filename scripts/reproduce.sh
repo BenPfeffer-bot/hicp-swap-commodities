@@ -5,7 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-STEPS=(market macro breakeven flash controls panel stats ml ml_v2 tests)
+# ML gelé (D7) : hors run, à la demande via `uv run python -m src.ml run` / `src.ml_v2 run` et `uv run pytest -m ml`.
+STEPS=(market macro breakeven flash controls panel stats tests)
 
 run_step() {
   case "$1" in
@@ -23,10 +24,6 @@ run_step() {
     stats)     uv run python -m src.stats
                uv run python -m src.stats_v2
                uv run python -m src.stats_v2 summary ;;
-    ml)        uv run python -m src.ml run
-               uv run python -m src.ml summary ;;
-    ml_v2)     uv run python -m src.ml_v2 run --target be_10y
-               uv run python -m src.ml_v2 summary ;;
     tests)     REQUIRE_DATA=1 uv run pytest -q ;;  # une sortie manquante échoue au lieu de sauter
   esac
 }
