@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # ML gelé (D7) : hors run, à la demande via `uv run python -m src.ml run` / `src.ml_v2 run` et `uv run pytest -m ml`.
-STEPS=(market macro breakeven flash controls panel stats tests)
+STEPS=(market macro breakeven egb flash controls panel stats tests)
 
 run_step() {
   case "$1" in
@@ -17,6 +17,8 @@ run_step() {
     breakeven) uv run python -m src.breakeven fetch
                uv run python -m src.breakeven build
                uv run python -m src.zc_curve build ;;   # courbe ZC HICPxT synthétique
+    egb)       uv run python -m src.egb fetch
+               uv run python -m src.egb build ;;       # courbe Bund et spreads pays
     flash)     uv run python -m src.flash_vintages fetch
                uv run python -m src.flash_vintages build
                uv run python -m src.surprise build ;;  # releases.parquet avec les vraies valeurs flash
