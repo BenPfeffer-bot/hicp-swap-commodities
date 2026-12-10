@@ -29,6 +29,8 @@ def pytest_collection_modifyitems(items):
             item.add_marker(pytest.mark.data)
         if names & SLOW_FIXTURES:
             item.add_marker(pytest.mark.slow)
+        if item.path.name.startswith("test_ml"):
+            item.add_marker(pytest.mark.ml)
 
 
 @pytest.fixture
