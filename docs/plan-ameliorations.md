@@ -145,4 +145,4 @@ Deux formes comparées :
 - **D4** — Données intrajournalières sous licence pour une vraie event study : oui ou non (jamais celles du desk).
 - **D5** — Export manuel AFT pour un point mort FR : oui ou non.
 - **D6** — Commit de `git rm --cached` sur les 3 parquets.
-- **D7** — Arrêter le ML quotidien au profit du test prospectif gelé (R1).
+- **D7** — Arrêter le ML quotidien au profit du test prospectif gelé (R1). **Tranché le 2026-12-11 : oui.** ML hors CI et hors `reproduce.sh`, code et tests gardés (`pytest -m ml`), tag local `research-frozen`.

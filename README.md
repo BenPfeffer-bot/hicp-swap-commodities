@@ -26,6 +26,20 @@ Le script s'arrête à la première erreur. Les étapes et leurs commandes sont 
 
 Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se retéléchargent depuis FRED, la BCE, Eurostat, la Bundesbank et Yahoo Finance, chacun sous ses propres conditions d'utilisation.
 
+`breakeven build` écrit aussi `data/snapshots/breakeven_observations.csv`, le `be_zc` en table longue d'observations (colonnes `series_id, ref_period, value, available_at` d'`inflation_model.observations`, plus `source_key`, `vintage` = date du dernier fetch, `sha256` des entrées brutes), et son entrée dans `data/snapshots/SOURCES.toml` (commit, sha256 du CSV). `available_at` est en UTC avec fuseau, alors qu'`inflation_model` stocke aujourd'hui l'heure de Paris sans fuseau : à la lecture, le convertir avec `pd.to_datetime(s).dt.tz_convert("Europe/Paris").dt.tz_localize(None)`. Un repo voisin recopie le CSV et vérifie ce sha256.
+
+## ML gelé (décision D7, 2026-12-11)
+
+Aucun modèle n'a battu la marche aléatoire : le ML sort de la CI et de `scripts/reproduce.sh`. Le code et les tests restent, à la demande :
+
+```bash
+uv run pytest -m ml                                   # tests ML (exclus par défaut)
+uv run python -m src.ml run && uv run python -m src.ml summary
+uv run python -m src.ml_v2 run --target be_10y && uv run python -m src.ml_v2 summary
+```
+
+L'état d'avant le gel est marqué par le tag local `research-frozen`.
+
 ## Organisation
 
 `src/` contient le code, `tests/` les tests (dont les tests anti look-ahead), `reports/` les résultats, `docs/` les hypothèses. Le dossier `.team/` garde la méthode du projet : spec, briefs des agents, incidents et cas d'évaluation.

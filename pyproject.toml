@@ -31,9 +31,11 @@ select = ["E4", "E7", "E9", "F", "I"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = '-m "not ml"'  # D7 : ML gelé, `uv run pytest -m ml` à la demande
 markers = [
     "data: lit les sorties du pipeline (data/, .team/reports/) ; skip si absentes",
     "slow: reconstruit le panel (build_panel)",
+    "ml: modèles de prévision gelés (D7), hors CI et hors run quotidien",
 ]
 
 [dependency-groups]
