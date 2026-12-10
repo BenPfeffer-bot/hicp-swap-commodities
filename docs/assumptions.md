@@ -70,4 +70,5 @@ Limites :
 - Le court terme est surtout extrapolé (mesuré le 2026-12-11 sur 3 205 dates, 2014-04 → 2026-12) : pilier 1y plat 92 % des jours, 2y 76 %, 5y 32 %, 10y jamais. Depuis le 2025-10-16 le titre le plus court est le 2030 (3,3 ans fin 2026) : 1y et 2y valent le point mort de ce titre et le 1y1y égale le 1y. Un forward n'est informatif que si ses deux piliers ont `extrap` = 0.
 - t est compté depuis B, la durée résiduelle du titre depuis la date de négociation : écart de 2 à 3 mois sur la position du pilier.
 - `b_sa` est désaisonnalisé avec 5 ans d'Eurostat (`breakeven build`), la courbe re-saisonnalise avec 10 ans d'iice : à pilier entier l'écart s'annule, sur les mois intermédiaires il reste de l'ordre du bp.
+- Î(B+1) reste la valeur du modèle alors que I_{B+1} est déjà publié : l'écart entre les deux fait l'essentiel du carry 1y (−12,6 bp le 2026-12-10, octobre 2026 publié 0,12 % au-dessus de l'attendu).
 - Prime de liquidité cash contre swap, convexité et indexation quotidienne des Bund€i ne sont pas modélisées au-delà de ι.
