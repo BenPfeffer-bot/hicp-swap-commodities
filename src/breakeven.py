@@ -698,27 +698,32 @@ def write_snapshot(be: pd.DataFrame, out_dir: Path = SNAPSHOT_DIR, inputs: list[
     h = hashlib.sha256()
     for p in inputs:
         h.update(Path(p).read_bytes())
+    vintage = datetime.fromtimestamp(max(Path(p).stat().st_mtime for p in inputs), timezone.utc).date().isoformat()
     obs = be.dropna(subset=["be_zc"])
     ref = pd.to_datetime(obs["date"]).dt.normalize()
     # shortcut: heure de publication Bundesbank non mesurée (A11) ; minuit Berlin du lendemain, à affiner après A11.
     at = (ref + pd.Timedelta(days=1)).dt.tz_localize("Europe/Berlin").dt.tz_convert("UTC")
     built = datetime.now(timezone.utc)
     snap = pd.DataFrame({"series_id": "be_zc_de_" + obs["tenor"], "ref_period": ref.dt.date, "value": obs["be_zc"],
-                         "available_at": at, "source_key": SNAPSHOT_KEY, "vintage": built.date().isoformat(),
+                         "available_at": at, "source_key": SNAPSHOT_KEY, "vintage": vintage,
                          "sha256": h.hexdigest()}).sort_values(["series_id", "ref_period"])
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "breakeven_observations.csv"
     tmp = path.with_suffix(".tmp")
     snap.to_csv(tmp, index=False)
     tmp.replace(path)
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout.strip()  # noqa: E731
+    commit = (git("rev-parse", "HEAD") or "unknown") + ("-dirty" if git("status", "--porcelain", "--", "src") else "")
     toml = out_dir / "SOURCES.toml"
     sources = tomllib.loads(toml.read_text()) if toml.exists() else {}
-    sources[SNAPSHOT_KEY] = {"repo": "BenPfeffer-bot/hicp-swap-commodities", "commit": commit or "unknown",
+    sources[SNAPSHOT_KEY] = {"repo": "BenPfeffer-bot/hicp-swap-commodities", "commit": commit,
                              "path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                              "rows": len(snap), "built_at": built.isoformat(timespec="seconds")}
-    toml.write_text("\n".join(f"[{k}]\n" + "".join(f"{f} = {json.dumps(v)}\n" for f, v in e.items())
+    # shortcut: écriture TOML à plat (chaînes, entiers) ; passer à tomli-w si une entrée gagne dates ou tables.
+    tmp = toml.with_suffix(".tmp")
+    tmp.write_text("\n".join(f"[{k}]\n" + "".join(f"{f} = {json.dumps(v)}\n" for f, v in e.items())
                               for k, e in sources.items()))
+    tmp.replace(toml)
     return path
 
 
