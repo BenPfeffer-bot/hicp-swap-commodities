@@ -715,6 +715,8 @@ def write_observations(obs: pd.DataFrame, path: Path, key: str, inputs: list[Pat
     at = (ref + pd.Timedelta(days=1)).dt.tz_localize("Europe/Berlin").dt.tz_convert("UTC")
     if "available_at" in obs:
         at = obs["available_at"]
+        if str(getattr(at.dt, "tz", None)) != "UTC":
+            raise ValueError(f"{key} : available_at doit être en UTC")
     built = datetime.now(timezone.utc)
     snap = pd.DataFrame({"series_id": obs["series_id"], "ref_period": ref.dt.date, "value": obs["value"],
                          "available_at": at, "source_key": key, "vintage": vintage,
