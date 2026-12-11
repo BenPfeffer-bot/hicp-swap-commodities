@@ -101,6 +101,9 @@ def test_es_availability_skips_target_and_spanish_holidays():
     assert got[d[0]] == pd.Timestamp("2026-12-28 10:00", tz="UTC")  # 24 puis lundi 28 (25 férié, week-end)
     assert got[d[1]] == pd.Timestamp("2026-12-09 10:00", tz="UTC")  # lundi 7 puis mercredi 9 (8 férié ES)
     assert got[d[2]] == pd.Timestamp("2026-10-14 10:00", tz="UTC")  # mardi 13 puis mercredi 14 (lundi 12 férié ES)
+    holy = pd.Timestamp("2026-03-31")  # Jeudi saint 2, Vendredi saint 3, lundi de Pâques 6 (TARGET)
+    got = E.es_spreads(bde.assign(date=holy), E.bund_curve(sv([holy])))
+    assert got["available_at"].iloc[0] == pd.Timestamp("2026-04-07 10:00", tz="UTC")
     on_holiday = E.es_spreads(bde.assign(date=pd.Timestamp("2026-12-08")), E.bund_curve(sv([pd.Timestamp("2026-12-08")])))
     assert on_holiday["available_at"].iloc[0] == pd.Timestamp("2026-12-10 10:00", tz="UTC")  # observé le 2026-12-10
 
