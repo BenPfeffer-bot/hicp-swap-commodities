@@ -134,5 +134,7 @@ def test_compare_quotes_against_bund_curve_and_country_spread():
     assert np.isnan(got["error_bp"].iloc[3])  # pas de spread pour cet émetteur
     assert got["years"].iloc[0] == pytest.approx(t[-1])
     assert np.isnan(E.compare_quotes(q.assign(date=pd.Timestamp("2026-12-08")), sv([d], b0=3.0), spreads)["error_bp"]).all()
+    bad = E.compare_quotes(q.iloc[:1].assign(price=5.0, date=pd.Timestamp("2026-12-07T00:00Z")), sv([d], b0=3.0), spreads)
+    assert np.isnan(bad["error_bp"].iloc[0]) and bad["model_yield"].iloc[0] == pytest.approx(model)  # prix inconvertible
     tab = E.error_table(got)
     assert tab.loc[(d, "DE", "5y"), ["quotes", "bonds", "median_bp"]].tolist() == pytest.approx([2, 1, 2.5])

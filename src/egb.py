@@ -82,23 +82,30 @@ def irs_spreads(irs: pd.DataFrame) -> pd.DataFrame:
                          "value": out["value"], "available_at": at})
 
 
+def _ytm(cf: np.ndarray, frac: float, dirty: float) -> float:
+    try:
+        return B.ytm(cf, frac, dirty)
+    except ValueError:  # prix sans rendement dans [-50 %, 50 %] (faute de saisie, titre échu) : une ligne perdue, pas le passage
+        return np.nan
+
+
 def compare_quotes(q: pd.DataFrame, sv: pd.DataFrame, spreads: pd.DataFrame) -> pd.DataFrame:
     """Cotations (date, bond_id ISIN, maturity, coupon annuel %, price clean ou yield ISMA %) contre la courbe du jour.
 
     Modèle : rendement ISMA du prix actualisé sur la courbe Svensson Bundesbank de la date même ; hors DE (2 premières
     lettres de l'ISIN), plus le dernier spread `spread_{pays}_de_10y*` disponible avant le jour (minuit UTC).
-    error_bp = 100·(rendement coté − rendement modèle). Sans courbe ou sans spread : NaN.
+    error_bp = 100·(rendement coté − rendement modèle). Sans courbe, sans spread ou prix inconvertible : NaN.
     """
     sv = sv.set_index("date")[B.SV_COLS]
     out = []
     for r in q.to_dict("records"):
-        d = pd.Timestamp(r["date"])
+        d = pd.Timestamp(r["date"]).tz_localize(None).normalize()
         s = B._settle(d)
         t, cf, ai, frac = B.cashflows(r["coupon"], pd.Timestamp(r["maturity"]), s)
         model = np.nan
         if d in sv.index:
-            model = B.ytm(cf, frac, (cf * np.exp(-B.svensson(sv.loc[d].to_numpy(), t) * t / 100)).sum())
-        quote = B.ytm(cf, frac, r["price"] + ai) if pd.notna(r.get("price")) else r.get("yield", np.nan)
+            model = _ytm(cf, frac, (cf * np.exp(-B.svensson(sv.loc[d].to_numpy(), t) * t / 100)).sum())
+        quote = _ytm(cf, frac, r["price"] + ai) if pd.notna(r.get("price")) else r.get("yield", np.nan)
         cc = r["bond_id"][:2].lower()
         if cc != "de":
             sp = spreads[spreads["series_id"].str.startswith(f"spread_{cc}_de_10y")
@@ -143,7 +150,9 @@ def cmd_fetch() -> int:
 
 
 def cmd_compare(quotes: str, out: str | None = None) -> int:
-    """Compare un CSV de cotations (voir compare_quotes) à la courbe ; sortie par titre dans `out` si donné."""
+    """Compare un CSV de cotations (voir compare_quotes) à la courbe ; sortie par titre dans `out` si donné.
+
+    La sortie par titre reprend les cotations : si elles sont confidentielles, l'écrire hors du repo ou sous data/."""
     missing = [p for p in (B.RAW_FILES["bbk_sv"], RAW_FILES["irs"]) if not p.exists()]
     if missing:
         print(f"absent : {[str(p.relative_to(B.ROOT)) for p in missing]} — lancer breakeven fetch et egb fetch", file=sys.stderr)
@@ -153,6 +162,7 @@ def cmd_compare(quotes: str, out: str | None = None) -> int:
     if out:
         res.to_csv(out, index=False)
     print(error_table(res).round(1).to_string())
+    print(f"{res['error_bp'].isna().sum()} cotations sur {len(res)} sans écart (courbe, spread ou prix manquant)")
     return 0
 
 
