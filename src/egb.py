@@ -1,7 +1,7 @@
 """Nominaux EGB : courbe Bund (zéro-coupon et pair) depuis Svensson Bundesbank, spreads pays contre Bund.
 
 Sources, conditions et formules : `docs/assumptions.md`, section « Nominaux EGB ».
-Usage : python -m src.egb {fetch|build}   (après `python -m src.breakeven fetch`)
+Usage : python -m src.egb {fetch|build|compare <cotations.csv> [<sortie.csv>]}   (après `python -m src.breakeven fetch`)
 """
 from __future__ import annotations
 
@@ -82,6 +82,42 @@ def irs_spreads(irs: pd.DataFrame) -> pd.DataFrame:
                          "value": out["value"], "available_at": at})
 
 
+def compare_quotes(q: pd.DataFrame, sv: pd.DataFrame, spreads: pd.DataFrame) -> pd.DataFrame:
+    """Cotations (date, bond_id ISIN, maturity, coupon annuel %, price clean ou yield ISMA %) contre la courbe du jour.
+
+    Modèle : rendement ISMA du prix actualisé sur la courbe Svensson Bundesbank de la date même ; hors DE (2 premières
+    lettres de l'ISIN), plus le dernier spread `spread_{pays}_de_10y*` disponible avant le jour (minuit UTC).
+    error_bp = 100·(rendement coté − rendement modèle). Sans courbe ou sans spread : NaN.
+    """
+    sv = sv.set_index("date")[B.SV_COLS]
+    out = []
+    for r in q.to_dict("records"):
+        d = pd.Timestamp(r["date"])
+        s = B._settle(d)
+        t, cf, ai, frac = B.cashflows(r["coupon"], pd.Timestamp(r["maturity"]), s)
+        model = np.nan
+        if d in sv.index:
+            model = B.ytm(cf, frac, (cf * np.exp(-B.svensson(sv.loc[d].to_numpy(), t) * t / 100)).sum())
+        quote = B.ytm(cf, frac, r["price"] + ai) if pd.notna(r.get("price")) else r.get("yield", np.nan)
+        cc = r["bond_id"][:2].lower()
+        if cc != "de":
+            sp = spreads[spreads["series_id"].str.startswith(f"spread_{cc}_de_10y")
+                         & (spreads["available_at"] <= d.tz_localize("UTC"))]
+            model += sp.sort_values("date")["value"].iloc[-1] / 100 if len(sp) else np.nan
+        out.append((t[-1], quote, model))
+    res = pd.DataFrame(out, columns=["years", "quote_yield", "model_yield"], index=q.index)
+    return q.join(res).assign(error_bp=lambda x: 100 * (x["quote_yield"] - x["model_yield"]))
+
+
+def error_table(res: pd.DataFrame) -> pd.DataFrame:
+    """Erreur (bp) par date, émetteur et segment de durée résiduelle ; titres à moins d'un an exclus."""
+    res = res.assign(issuer=res["bond_id"].str[:2], bucket=pd.cut(res["years"], [1, 3.5, 7.5, 15, 50],
+                                                                  labels=["2y", "5y", "10y", "30y"]))
+    g = res.dropna(subset=["error_bp", "bucket"]).groupby(["date", "issuer", "bucket"], observed=True)
+    return pd.DataFrame({"quotes": g.size(), "bonds": g["bond_id"].nunique(), "median_bp": g["error_bp"].median(),
+                         "p95_abs_bp": g["error_bp"].agg(lambda e: e.abs().quantile(0.95))})
+
+
 def write_snapshots(curve: pd.DataFrame, spreads: pd.DataFrame, out_dir: Path = B.SNAPSHOT_DIR,
                     inputs: list[Path] | None = None) -> list[Path]:
     paths = []
@@ -106,6 +142,20 @@ def cmd_fetch() -> int:
     return 0
 
 
+def cmd_compare(quotes: str, out: str | None = None) -> int:
+    """Compare un CSV de cotations (voir compare_quotes) à la courbe ; sortie par titre dans `out` si donné."""
+    missing = [p for p in (B.RAW_FILES["bbk_sv"], RAW_FILES["irs"]) if not p.exists()]
+    if missing:
+        print(f"absent : {[str(p.relative_to(B.ROOT)) for p in missing]} — lancer breakeven fetch et egb fetch", file=sys.stderr)
+        return 1
+    res = compare_quotes(pd.read_csv(quotes, parse_dates=["date", "maturity"]), pd.read_parquet(B.RAW_FILES["bbk_sv"]),
+                         irs_spreads(pd.read_parquet(RAW_FILES["irs"])))
+    if out:
+        res.to_csv(out, index=False)
+    print(error_table(res).round(1).to_string())
+    return 0
+
+
 def cmd_build() -> int:
     missing = [p for p in [B.RAW_FILES["bbk_sv"], *RAW_FILES.values()] if not p.exists()]
     if missing:
@@ -123,12 +173,12 @@ def cmd_build() -> int:
 
 
 if __name__ == "__main__":
-    cmds = {"fetch": cmd_fetch, "build": cmd_build}
-    if sys.argv[1:] not in (["fetch"], ["build"]):
-        print("usage: python -m src.egb {fetch|build}", file=sys.stderr)
+    cmds = {"fetch": cmd_fetch, "build": cmd_build, "compare": cmd_compare}
+    if sys.argv[1:] not in (["fetch"], ["build"]) and not (sys.argv[1:2] == ["compare"] and len(sys.argv) in (3, 4)):
+        print("usage: python -m src.egb {fetch|build|compare <cotations.csv> [<sortie.csv>]}", file=sys.stderr)
         sys.exit(2)
     try:
-        sys.exit(cmds[sys.argv[1]]())
+        sys.exit(cmds[sys.argv[1]](*sys.argv[2:]))
     except requests.RequestException as e:
         print(f"erreur réseau : {type(e).__name__}", file=sys.stderr)
         sys.exit(1)
