@@ -114,3 +114,25 @@ def test_write_observations_rejects_naive_available_at(tmp_path):
     obs = pd.DataFrame({"series_id": ["s"], "ref_period": [D1], "value": [1.0], "available_at": [D2]})
     with pytest.raises(ValueError, match="UTC"):
         B.write_observations(obs, tmp_path / "o.csv", "k", [raw], [raw])
+
+
+def test_compare_quotes_against_bund_curve_and_country_spread():
+    d = pd.Timestamp("2026-12-07")
+    mat = pd.Timestamp("2031-12-15")
+    s = B._settle(d)
+    t, cf, ai, frac = B.cashflows(2.5, mat, s)
+    on_curve = (cf * np.exp(-0.03 * t)).sum() - ai  # prix clean d'un titre sur une courbe plate à 3 % continu
+    model = B.ytm(cf, frac, on_curve + ai)
+    q = pd.DataFrame({"date": d, "bond_id": ["DE0000000001", "DE0000000001", "FR0000000001", "XX0000000001"],
+                      "maturity": mat, "coupon": 2.5, "price": [on_curve, np.nan, np.nan, np.nan],
+                      "yield": [np.nan, model + 0.05, model + 0.60, model]})
+    spreads = pd.DataFrame({"date": pd.to_datetime(["2026-10-01", "2026-11-01"]), "series_id": "spread_fr_de_10y_m",
+                            "value": [60.0, 99.0],
+                            "available_at": pd.to_datetime(["2026-11-14 23:00", "2026-12-14 23:00"]).tz_localize("UTC")})
+    got = E.compare_quotes(q, sv([d, D1], b0=3.0), spreads)
+    assert got["error_bp"].iloc[:3].tolist() == pytest.approx([0.0, 5.0, 0.0], abs=1e-6)  # 99 bp publié après d : ignoré
+    assert np.isnan(got["error_bp"].iloc[3])  # pas de spread pour cet émetteur
+    assert got["years"].iloc[0] == pytest.approx(t[-1])
+    assert np.isnan(E.compare_quotes(q.assign(date=pd.Timestamp("2026-12-08")), sv([d], b0=3.0), spreads)["error_bp"]).all()
+    tab = E.error_table(got)
+    assert tab.loc[(d, "DE", "5y"), ["quotes", "bonds", "median_bp"]].tolist() == pytest.approx([2, 1, 2.5])
