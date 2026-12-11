@@ -30,6 +30,8 @@ Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se r
 
 `python -m src.zc_curve build` (après `breakeven build`) écrit une courbe zéro-coupon HICPxT **synthétique** dans le même format : taux par pilier 1y/2y/5y/10y, indices attendus mois par mois, forwards 1y1y/2y3y/5y5y et carry/roll 1 mois (`data/snapshots/hicpxt_zc_synth_*.csv`). Aucune cotation de swap publique n'existe : c'est le point mort cash des Bund€i moins un écart ι (0 par défaut) plus la saisonnalité estimée sur 10 ans de fixings recopiés d'iice (`vendor/iice/`, sha256 dans `vendor/SOURCES.toml`). Le court terme est le plus souvent extrapolé à plat, ce que signalent les séries `extrap_*`. Formules et limites : `docs/assumptions.md`.
 
+`python -m src.egb fetch` puis `build` écrivent la courbe nominale Bund (zéro-coupon et pair, 1 à 30 ans, depuis les paramètres Svensson de la Bundesbank) et des spreads contre Bund dans le même format : Espagne 5 et 10 ans en quotidien (Banco de España), France, Italie et Espagne 10 ans en mensuel (rendements de convergence BCE). Pas de quotidien France (l'API Webstat exige une clé) ni Italie (aucune API publique), pas de 2 ni 30 ans, pas de point mort hors Allemagne faute d'OAT€i et de BTP€i. Sources, conditions et limites : `docs/assumptions.md`.
+
 ## ML gelé (décision D7, 2026-12-11)
 
 Aucun modèle n'a battu la marche aléatoire : le ML sort de la CI et de `scripts/reproduce.sh`. Le code et les tests restent, à la demande :

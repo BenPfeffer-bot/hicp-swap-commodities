@@ -74,3 +74,32 @@ Limites :
 - Avant 2016-01, la base 2015=100 est elle-même une série rebasée par Eurostat, pas les premières publications.
 - Le facteur de rebasage utilise la moyenne 2025, connue seulement en 2026 : il ne touche que le niveau des `index_*`, pas les taux, forwards ni carry. Au raccord, la variation de janvier 2026 vaut −58,5 bp contre −59,8 bp dans la série actuelle (arrondis du changement de base).
 - Prime de liquidité cash contre swap, convexité et indexation quotidienne des Bund€i ne sont pas modélisées au-delà de ι.
+
+## Nominaux EGB (étape 3)
+
+Code : `src/egb.py`, commandes `python -m src.egb fetch` puis `python -m src.egb build` (après `breakeven fetch`, qui télécharge déjà les paramètres Svensson de la Bundesbank).
+
+### Courbe Bund
+- Entrée : `data/raw/nominal/bbk_svensson.parquet` (paramètres B0..B3, T1, T2 de la Bundesbank, quotidiens).
+- Piliers T ∈ {1, 2, 3, 5, 7, 10, 15, 20, 30} ans. z(T) = `breakeven.svensson` (taux zéro-coupon continu, %, convention de la Bundesbank) ; D(t) = exp(−z(t)·t/100).
+- Taux de rendement au pair, coupon annuel : par(T) = 100·(1 − D(T)) / Σ_{i=1..T} D(i).
+- Snapshot `data/snapshots/bund_curve_observations.csv` (clé `bund_nominal_de`) : `bund_zc_{T}y` (% continu) et `bund_par_{T}y` (% annuel), `ref_period` = date, `available_at` = minuit Berlin du lendemain en UTC (même règle que `be_zc`).
+
+### Spreads pays contre Bund : sources examinées (2026-12-11)
+| Pays | Source | Maturités | Fréquence, heure | Conditions | Retenu |
+|---|---|---|---|---|---|
+| FR | Banque de France Webstat, TEC (`FM.D.FR.EUR.FR2.BB.FRMOYTEC{1,2,3,5,7,10,15,20,25,30}.HSTA`, source Euronext), depuis 2004-11 | maturité constante 1 à 30 ans | quotidien, mis à jour le jour même vers 12:30 UTC (observé le 2026-12-09) | accès libre et gratuit, mais l'API des observations exige une clé liée à un compte (`open_with_account` sur data.gouv.fr, 10 000 appels/jour) ; licence de réutilisation non trouvée dans les pages lisibles sans navigateur | **non** : pas de clé dans le repo. À brancher si Ben crée un compte et vérifie la licence |
+| IT | Banca d'Italia, table BMK0200 (rendements des titres de référence, quotidien) | 3, 10, 30 ans selon le bulletin | quotidien | consultable seulement par l'interface web Infostat ; aucune API publique documentée | **non** : pas de source quotidienne propre |
+| ES | Banco de España, tableau `ti_1_3.csv` (marché secondaire, « bonos y obligaciones del Estado no segregados ») | 3, 5, 10, 15 ans (pas de 2 ni 30 ans propres ; « 1 à 2 ans » est un panier) | quotidien, publié vers 09:10 UTC avec 2 jours ouvrés de retard (fichier du 2026-12-10 arrêté au 2026-12-08) ; jours sans transaction = trou | réutilisation autorisée si fidèle et en citant le Banco de España comme source, calculs dérivés compris (aviso legal) | **oui**, 5 et 10 ans |
+| FR, IT, ES, DE | BCE, `IRS` (rendements 10 ans du critère de convergence, `IRS.M.{pays}.L.L40.CI.0000.EUR.N.Z`) | 10 ans | mensuel (moyenne du mois) | données BCE réutilisables en citant la source | **oui**, au mieux mensuel |
+| — | Eurostat `irt_lt_mcby_d` (rendements de convergence quotidiens) | 10 ans | — | — | n'existe plus (`ERR_NOT_FOUND_2`, 2026-12-11) |
+
+Le 10 ans du Banco de España est le rendement de référence : sa moyenne mensuelle redonne la série BCE de convergence de l'Espagne à 1 bp près (2025-11 → 2026-11).
+
+### Formules et sorties
+- Spread quotidien ES (bp) = 100·(rendement ES(T) − par Bund(T)), T ∈ {5, 10}, les jours où les deux existent. Approché : le titre de référence espagnol n'a pas exactement T ans de durée résiduelle, et le rendement BdE est une moyenne des transactions du jour, la courbe Bundesbank une estimation de fin de journée. La jambe espagnole est la même que dans la série BCE ; l'écart vient du côté allemand : le pair Svensson est au-dessus du Bund de référence, d'où un spread quotidien inférieur de 5 bp en moyenne au spread BCE en moyenne mensuelle (écart-type 3 bp sur 2020-2026, −10,7 bp en novembre 2026).
+- Spread mensuel (bp) = 100·(IRS pays − IRS DE) au 10 ans, pour FR, IT, ES : même méthode des deux côtés.
+- Snapshot `data/snapshots/egb_spreads_observations.csv` (clé `egb_spreads`) : `spread_es_de_{5,10}y` (quotidien, `available_at` = date + 2 jours de publication à 10:00 UTC, hors week-ends, fériés TARGET, fériés nationaux espagnols à date fixe et Jeudi saint ; une cotation d'un jour férié espagnol compte depuis la veille, comme le 2026-12-08 publié le 10) et `spread_{fr,it,es}_de_10y_m` (`ref_period` = 1er du mois, `available_at` = le 15 du mois suivant, minuit Berlin, en UTC). Pas de 2 ni 30 ans : aucune source publique propre.
+
+### Points morts par pays
+Les seuls indexés présents dans les données du repo sont les Bund€i (`data/raw/linkers/bbssy_linkers.parquet`) : le point mort DE existe déjà (`be_zc`, étape 1). Aucune OAT€i ni BTP€i (NO-GO L0, voir « Point mort ») : pas de point mort FR ni IT.
