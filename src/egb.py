@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import requests
+from dateutil.easter import easter
 
 from src import breakeven as B
 from src.panel import target_holidays
@@ -25,11 +26,13 @@ BDE_COLS = {"D_G0B1F0ZO": 5, "D_G0B1F0ZP": 10}           # bonos y obligaciones 
 IRS_KEY = "M.DE+FR+IT+ES.L.L40.CI.0000.EUR.N.Z"
 MONTHS_ES = {m: i for i, m in enumerate(("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV",
                                          "DIC"), 1)}
-# Jours sans publication BdE : TARGET + fériés nationaux espagnols à date fixe.
+# Jours sans publication BdE : TARGET + fériés nationaux espagnols à date fixe + Jeudi saint.
 ES_FIXED_HOLIDAYS = ((1, 6), (8, 15), (10, 12), (11, 1), (12, 6), (12, 8))
-# shortcut: sans Jeudi saint ni fériés régionaux, et calendrier arrêté en 2035 (target_holidays) ; étendre au besoin.
+# shortcut: sans fériés régionaux ni reports du lundi, calendrier arrêté en 2035 (target_holidays) ; étendre au besoin.
 BDE_HOLIDAYS = np.array(target_holidays(1987, 2035) + [pd.Timestamp(y, m, d) for y in range(1987, 2036)
-                                                      for m, d in ES_FIXED_HOLIDAYS], dtype="datetime64[D]")
+                                                      for m, d in ES_FIXED_HOLIDAYS]
+                        + [pd.Timestamp(easter(y)) - pd.Timedelta(days=3) for y in range(1987, 2036)],
+                        dtype="datetime64[D]")
 SNAPSHOTS = {"bund_nominal_de": "bund_curve_observations.csv", "egb_spreads": "egb_spreads_observations.csv"}
 
 
