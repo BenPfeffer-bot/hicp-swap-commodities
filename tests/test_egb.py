@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src import breakeven as B
 from src import egb as E
 
 D1, D2 = pd.Timestamp("2026-12-04"), pd.Timestamp("2026-12-07")  # vendredi, lundi
@@ -60,8 +61,8 @@ def test_es_spreads_against_bund_par_with_publication_lag():
     assert s.loc[("spread_es_de_10y", D1), "value"] == pytest.approx(100 * (3.747 - par10))
     assert s.loc[("spread_es_de_10y", D2), "value"] == pytest.approx(100 * (3.8 - par10))
     assert ("spread_es_de_5y", D2) not in s.index
-    # vendredi + 2 jours ouvrés = mardi, 10:00 UTC
-    assert s.loc[("spread_es_de_10y", D1), "available_at"] == pd.Timestamp("2026-12-08 10:00", tz="UTC")
+    # vendredi 4 + 2 jours de publication = mercredi 9 (mardi 8 férié en Espagne), 10:00 UTC
+    assert s.loc[("spread_es_de_10y", D1), "available_at"] == pd.Timestamp("2026-12-09 10:00", tz="UTC")
 
 
 def test_monthly_10y_spreads_from_ecb_convergence_yields():
@@ -91,3 +92,22 @@ def test_snapshots_have_observation_shape(tmp_path):
         assert sources[df["source_key"].iloc[0]]["sha256"] == hashlib.sha256(p.read_bytes()).hexdigest()
     m = pd.read_csv(paths[1]).set_index("series_id")
     assert m.loc["spread_fr_de_10y_m", "available_at"] == "2026-12-14 23:00:00+00:00"
+
+
+def test_es_availability_skips_target_and_spanish_holidays():
+    d = pd.to_datetime(["2026-12-23", "2026-12-04", "2026-10-09"])  # Noël ; 8 déc. ; 12 oct. (Fiesta Nacional)
+    bde = pd.DataFrame({"date": d, "tenor": 10, "value": 3.5})
+    got = E.es_spreads(bde, E.bund_curve(sv(d))).set_index("date")["available_at"]
+    assert got[d[0]] == pd.Timestamp("2026-12-28 10:00", tz="UTC")  # 24 puis lundi 28 (25 férié, week-end)
+    assert got[d[1]] == pd.Timestamp("2026-12-09 10:00", tz="UTC")  # lundi 7 puis mercredi 9 (8 férié ES)
+    assert got[d[2]] == pd.Timestamp("2026-10-14 10:00", tz="UTC")  # mardi 13 puis mercredi 14 (lundi 12 férié ES)
+    on_holiday = E.es_spreads(bde.assign(date=pd.Timestamp("2026-12-08")), E.bund_curve(sv([pd.Timestamp("2026-12-08")])))
+    assert on_holiday["available_at"].iloc[0] == pd.Timestamp("2026-12-10 10:00", tz="UTC")  # observé le 2026-12-10
+
+
+def test_write_observations_rejects_naive_available_at(tmp_path):
+    raw = tmp_path / "raw"
+    raw.write_bytes(b"x")
+    obs = pd.DataFrame({"series_id": ["s"], "ref_period": [D1], "value": [1.0], "available_at": [D2]})
+    with pytest.raises(ValueError, match="UTC"):
+        B.write_observations(obs, tmp_path / "o.csv", "k", [raw], [raw])

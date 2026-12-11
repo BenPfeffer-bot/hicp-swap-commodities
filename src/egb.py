@@ -14,6 +14,7 @@ import pandas as pd
 import requests
 
 from src import breakeven as B
+from src.panel import target_holidays
 
 PILLARS = (1, 2, 3, 5, 7, 10, 15, 20, 30)
 RAW_DIR = B.ROOT / "data" / "raw" / "egb"
@@ -24,6 +25,11 @@ BDE_COLS = {"D_G0B1F0ZO": 5, "D_G0B1F0ZP": 10}           # bonos y obligaciones 
 IRS_KEY = "M.DE+FR+IT+ES.L.L40.CI.0000.EUR.N.Z"
 MONTHS_ES = {m: i for i, m in enumerate(("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV",
                                          "DIC"), 1)}
+# Jours sans publication BdE : TARGET + fériés nationaux espagnols à date fixe.
+ES_FIXED_HOLIDAYS = ((1, 6), (8, 15), (10, 12), (11, 1), (12, 6), (12, 8))
+# shortcut: sans Jeudi saint ni fériés régionaux, et calendrier arrêté en 2035 (target_holidays) ; étendre au besoin.
+BDE_HOLIDAYS = np.array(target_holidays(1987, 2035) + [pd.Timestamp(y, m, d) for y in range(1987, 2036)
+                                                      for m, d in ES_FIXED_HOLIDAYS], dtype="datetime64[D]")
 SNAPSHOTS = {"bund_nominal_de": "bund_curve_observations.csv", "egb_spreads": "egb_spreads_observations.csv"}
 
 
@@ -50,12 +56,15 @@ def parse_bde(text: str) -> pd.DataFrame:
 
 
 def es_spreads(bde: pd.DataFrame, curve: pd.DataFrame) -> pd.DataFrame:
-    """Rendement ES de référence − par Bund au même pilier (bp), jours communs ; disponible à J + 2 jours ouvrés 10:00 UTC."""
+    """Rendement ES de référence − par Bund au même pilier (bp), jours communs ; disponible à J + 2 jours de publication
+    BdE (hors week-ends et BDE_HOLIDAYS), 10:00 UTC."""
     par = curve[curve["series_id"].str.startswith("bund_par_")]
     par = par.assign(tenor=par["series_id"].str.extract(r"(\d+)y$")[0].astype(int))
     m = bde.merge(par[["date", "tenor", "value"]], on=["date", "tenor"], suffixes=("_es", "_de"))
-    # shortcut: retard de publication BdE observé une seule fois (fichier du 2026-12-10 09:10 UTC arrêté au 08) ; sans calendrier des fériés.
-    at = (m["date"] + pd.offsets.BDay(2) + pd.Timedelta(hours=10)).dt.tz_localize("UTC")
+    # shortcut: retard de 2 jours observé une seule fois (fichier du 2026-12-10 09:10 UTC arrêté au 08) ; à remesurer.
+    # roll arrière : une cotation d'un jour férié espagnol (marché ouvert) compte depuis la veille, comme observé le 8 déc.
+    pub = np.busday_offset(m["date"].to_numpy(dtype="datetime64[D]"), 2, roll="backward", holidays=BDE_HOLIDAYS)
+    at = (pd.Series(pub.astype("datetime64[ns]"), index=m.index) + pd.Timedelta(hours=10)).dt.tz_localize("UTC")
     return pd.DataFrame({"date": m["date"], "series_id": "spread_es_de_" + m["tenor"].astype(str) + "y",
                          "value": 100 * (m["value_es"] - m["value_de"]), "available_at": at})
 
@@ -85,7 +94,7 @@ def cmd_fetch() -> int:
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     r = B._get(BDE_URL)
     r.raise_for_status()
-    RAW_FILES["bde"].write_text(r.content.decode("latin-1"))
+    RAW_FILES["bde"].write_bytes(r.content)  # octets servis par la BdE : le sha256 de SOURCES.toml porte dessus
     irs = B._ecb_csv(f"https://data-api.ecb.europa.eu/service/data/IRS/{IRS_KEY}")
     irs = pd.DataFrame({"month": pd.PeriodIndex(irs["TIME_PERIOD"], freq="M").to_timestamp(),
                         "country": irs["REF_AREA"], "value": irs["OBS_VALUE"].astype(float)})
@@ -100,7 +109,7 @@ def cmd_build() -> int:
         print(f"absent : {[str(p.relative_to(B.ROOT)) for p in missing]} — lancer breakeven fetch et egb fetch", file=sys.stderr)
         return 1
     curve = bund_curve(pd.read_parquet(B.RAW_FILES["bbk_sv"]))
-    spreads = pd.concat([es_spreads(parse_bde(RAW_FILES["bde"].read_text()), curve),
+    spreads = pd.concat([es_spreads(parse_bde(RAW_FILES["bde"].read_text(encoding="latin-1")), curve),
                          irs_spreads(pd.read_parquet(RAW_FILES["irs"]))], ignore_index=True)
     for p in write_snapshots(curve, spreads):
         print(f"écrit {p.relative_to(B.ROOT)}")
@@ -112,7 +121,7 @@ def cmd_build() -> int:
 
 if __name__ == "__main__":
     cmds = {"fetch": cmd_fetch, "build": cmd_build}
-    if sys.argv[1:2] not in ([c] for c in cmds) or len(sys.argv) != 2:
+    if sys.argv[1:] not in (["fetch"], ["build"]):
         print("usage: python -m src.egb {fetch|build}", file=sys.stderr)
         sys.exit(2)
     try:
