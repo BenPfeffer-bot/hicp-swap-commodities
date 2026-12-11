@@ -107,6 +107,7 @@ Le 10 ans du Banco de España est le rendement de référence : sa moyenne mensu
 - Modèle : flux actualisés sur la courbe Svensson Bundesbank de la date même (estimation de fin de journée, pas de courbe : NaN), convertis en rendement ISMA ; hors DE, plus le dernier `spread_{pays}_de_10y*` mensuel BCE disponible avant minuit UTC de la date (sinon NaN). Le spread 10 ans est appliqué à toutes les maturités : sur la partie courte, l'erreur hors DE mesure surtout cette approximation.
 - error_bp = 100·(rendement coté − rendement modèle) ; un prix est converti par le même calcul ISMA que le modèle. Table : par date, émetteur et segment de durée résiduelle (1-3,5 / 3,5-7,5 / 7,5-15 / 15-50 ans → 2y, 5y, 10y, 30y), nombre de cotations et de titres, médiane signée, p95 de l'écart absolu ; moins d'un an exclu.
 - Titres nominaux seulement : un indexé (prix réel) donne un écart de l'ordre du point mort.
+- Une ligne sans courbe, sans spread ou dont le prix ne se convertit pas en rendement donne NaN ; le CLI en affiche le nombre. `<sortie.csv>` reprend les cotations : des cotations confidentielles s'écrivent hors du repo ou sous `data/` (ignoré par git).
 
 ### Points morts par pays
 Les seuls indexés présents dans les données du repo sont les Bund€i (`data/raw/linkers/bbssy_linkers.parquet`) : le point mort DE existe déjà (`be_zc`, étape 1). Aucune OAT€i ni BTP€i (NO-GO L0, voir « Point mort ») : pas de point mort FR ni IT.
