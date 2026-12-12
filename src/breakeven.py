@@ -463,7 +463,7 @@ def _settle(d: pd.Timestamp) -> pd.Timestamp:
 
 
 def _schedule(settle: pd.Timestamp, maturity: pd.Timestamp) -> tuple[list[pd.Timestamp], pd.Timestamp]:
-    """Dates de coupon annuelles (15 avril) strictement après le règlement, et coupon précédent."""
+    """Dates de coupon annuelles (jour et mois de l'échéance) strictement après le règlement, et coupon précédent."""
     dates = [maturity]
     while dates[0] - pd.DateOffset(years=1) > settle:
         dates.insert(0, dates[0] - pd.DateOffset(years=1))
@@ -472,10 +472,12 @@ def _schedule(settle: pd.Timestamp, maturity: pd.Timestamp) -> tuple[list[pd.Tim
 
 def _bond_cf(isin: str, settle: pd.Timestamp):
     """(temps en années act/365.25, flux réels, coupon couru, fraction ISMA jusqu'au 1er coupon)."""
-    b = BONDS[isin]
-    mat = pd.Timestamp(b["maturity"])
+    return cashflows(BONDS[isin]["coupon"], pd.Timestamp(BONDS[isin]["maturity"]), settle)
+
+
+def cashflows(c: float, mat: pd.Timestamp, settle: pd.Timestamp):
+    """Titre à coupon annuel c (%) échéant à mat : mêmes sorties que _bond_cf."""
     dates, prev = _schedule(settle, mat)
-    c = b["coupon"]
     cf = np.full(len(dates), c)
     cf[-1] += 100.0
     t = np.array([(d - settle).days / 365.25 for d in dates])
@@ -486,10 +488,15 @@ def _bond_cf(isin: str, settle: pd.Timestamp):
 
 
 def isma_yield(isin: str, settle: pd.Timestamp, clean: float) -> float:
-    from scipy.optimize import brentq
     t, cf, ai, frac = _bond_cf(isin, settle)
+    return ytm(cf, frac, clean + ai)
+
+
+def ytm(cf: np.ndarray, frac: float, dirty: float) -> float:
+    """Rendement ISMA à composition annuelle (%) du prix sale."""
+    from scipy.optimize import brentq
     expo = frac + np.arange(len(cf))
-    f = lambda y: (cf / (1 + y) ** expo).sum() - (clean + ai)  # noqa: E731
+    f = lambda y: (cf / (1 + y) ** expo).sum() - dirty  # noqa: E731
     return 100 * brentq(f, -0.5, 0.5)
 
 
