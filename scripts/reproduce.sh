@@ -18,7 +18,9 @@ run_step() {
                uv run python -m src.breakeven build
                uv run python -m src.zc_curve build ;;   # courbe ZC HICPxT synthétique
     egb)       uv run python -m src.egb fetch
-               uv run python -m src.egb build ;;       # courbe Bund et spreads pays
+               uv run python -m src.egb build          # courbe Bund et spreads pays
+               uv run python -m src.bund_rv fetch
+               uv run python -m src.bund_rv build ;;   # valeur relative Bund par titre
     flash)     uv run python -m src.flash_vintages fetch
                uv run python -m src.flash_vintages build
                uv run python -m src.surprise build ;;  # releases.parquet avec les vraies valeurs flash

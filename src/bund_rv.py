@@ -122,7 +122,8 @@ def _row(c, cd, d, clean, dirty, ren, par):
     # 1re période irrégulière (nouvelle émission) : le couru publié diffère du couru régulier d'autant que le 1er coupon.
     adj = 0.0 if np.isnan(dirty) else dirty - clean - ai
     cf[0] += adj
-    y = _yield(cf, e, clean + ai + adj, ren / 100)
+    dirty = clean + ai + adj
+    y = _yield(cf, e, dirty, ren / 100)
     if not abs(y - ren / 100) < BAD:
         return t[-1], np.nan, np.nan, np.nan, np.nan, np.nan
     z = lambda u: B.svensson(par, u) / 100  # noqa: E731
@@ -131,7 +132,7 @@ def _row(c, cd, d, clean, dirty, ren, par):
     h = (s2 - s).days / 365.25
     r = z(np.array([h]))[0]  # shortcut: zéro Bund 3 mois comme taux de pension (GC) ; pas de spécialités de repo.
     paid = t <= h
-    fwd = (clean + ai) * np.exp(r * h) - (cf[paid] * np.exp(r * (h - t[paid]))).sum()
+    fwd = dirty * np.exp(r * h) - (cf[paid] * np.exp(r * (h - t[paid]))).sum()
     t2, cf2, _, e2 = flows(c, cd, s2)
     if len(cf2) == len(cf):
         cf2[0] += adj

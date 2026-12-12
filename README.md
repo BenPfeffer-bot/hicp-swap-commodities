@@ -32,6 +32,8 @@ Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se r
 
 `python -m src.egb fetch` puis `build` écrivent la courbe nominale Bund (zéro-coupon et pair, 1 à 30 ans, depuis les paramètres Svensson de la Bundesbank) et des spreads contre Bund dans le même format : Espagne 5 et 10 ans en quotidien (Banco de España), France, Italie et Espagne 10 ans en mensuel (rendements de convergence BCE). Pas de quotidien France (l'API Webstat exige une clé) ni Italie (aucune API publique), pas de 2 ni 30 ans, pas de point mort hors Allemagne faute d'OAT€i et de BTP€i. Sources, conditions et limites : `docs/assumptions.md`.
 
+`python -m src.bund_rv fetch` puis `build` mesurent chaque titre fédéral coté (Bundesbank BBSSY, prix et rendement par ISIN) contre la courbe Svensson Bundesbank du jour : écart en bp, z-score sur 60 cotations, carry et roll 3 mois, plus les trades 2s10s, 5s30s et 2s5s10s sur taux zéro. `screen` affiche les titres les plus bon marché et les plus chers du dernier jour, `backtest` la règle |z| > 2 (sortie à z = 0 ou après 20 cotations). Méthode et limites : `docs/assumptions.md`, section « Valeur relative Bund ».
+
 ## ML gelé (décision D7, 2026-12-11)
 
 Aucun modèle n'a battu la marche aléatoire : le ML sort de la CI et de `scripts/reproduce.sh`. Le code et les tests restent, à la demande :

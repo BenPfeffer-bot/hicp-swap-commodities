@@ -109,3 +109,36 @@ Le 10 ans du Banco de España est le rendement de référence : sa moyenne mensu
 
 ### Points morts par pays
 Les seuls indexés présents dans les données du repo sont les Bund€i (`data/raw/linkers/bbssy_linkers.parquet`) : le point mort DE existe déjà (`be_zc`, étape 1). Aucune OAT€i ni BTP€i (NO-GO L0, voir « Point mort ») : pas de point mort FR ni IT.
+
+## Valeur relative Bund (étape 4)
+
+Code : `src/bund_rv.py`, commandes `python -m src.bund_rv fetch`, `build`, `screen`, `backtest` (après `breakeven fetch`).
+
+### Source par titre (examinée le 2026-12-12)
+- **DE, retenu** : Bundesbank, flux `BBSSY` (« Kurse und Renditen börsennotierter Bundeswertpapiere »), API publique sans clé, `https://api.statistiken.bundesbank.de/rest/data/BBSSY/D.KCP+KDP+REN.EUR...A`. Par ISIN et par jour : prix clean (`KCP`), prix avec coupon couru (`KDP`, depuis 2022-06 seulement), rendement ISMA (`REN`), libellé avec coupon et année d'échéance (pas la date exacte). Bunds, Bobls, Schätze, Bund€i ; 130 ISIN de 1993 à la veille, mais seuls les titres échus depuis 2022 environ y restent : 23 titres en 2015, 76 en 2026 (biais de survie, la partie courte manque avant 2020). Pas de Bubills.
+- FR : AFT derrière Cloudflare (accès automatisé refusé), Banque de France Webstat ne publie que des TEC à maturité constante, avec clé. Pas de série par OAT publique et gratuite.
+- IT : MEF (résultats d'adjudication, coefficients d'indexation), Borsa Italiana MOT en pages HTML seulement. Pas d'API par BTP.
+- ES : Banco de España, rendements de référence par maturité (`ti_1_3`) ; par ISIN, seulement le bulletin quotidien BME en PDF. Non exploitable proprement.
+- NL : DSTA, fichier « Yields on DSLs from 2010 onwards » (tableur ODS par DSL, mis à jour chaque mois) : candidat le plus sérieux hors DE, non construit.
+
+### Titres
+- Écartés : séries « jüngste » (ISIN `000000WT…`) et indexés. Titres verts gardés, repérés par « grün » dans le libellé (le vert 0 % 2030 `DE0001030708` n'est pas repéré : libellé sans la mention).
+- Échéance déduite, l'API ne donnant que l'année : pour un titre à coupon, le jour qui redonne le coupon couru publié (`KDP − KCP`, règlement T+2, act/act) sur les 15 dernières cotations de l'année précédant l'échéance, prises après le premier détachement de coupon vu ; pour un zéro-coupon (ou sans `KDP`), le jour qui redonne le rendement publié depuis le prix, à plus d'un an de l'échéance. Vérifié sur 19 titres d'échéance connue. Un titre à coupon échu avant 2023 (sans `KDP`) n'a sa date qu'à quelques jours près, ce qui déplace son rendement de moins de 1 bp (au-delà, le contrôle le rejetterait). Non résolu : le nouveau 7 ans `DE000BU27022` (émis en octobre 2026, encore dans sa première période de coupon), rejeté par le contrôle ci-dessous.
+- Première période de coupon irrégulière : le premier flux est corrigé de l'écart entre couru publié et couru régulier.
+- Contrôle : rendement ISMA recalculé depuis le prix à plus de 1 bp du rendement publié → cotation rejetée (0,3 % des cotations depuis 2015).
+
+### Courbe : Svensson Bundesbank, décalée chaque jour
+- Modèle = rendement ISMA des flux actualisés sur la courbe Svensson Bundesbank du jour (estimée sur ces mêmes titres fédéraux cotés), plus un décalage parallèle par date égal à la médiane des écarts du jour (titres à plus d'un an).
+- Pourquoi pas une courbe propre : jusqu'en 2021 la courbe Bundesbank colle aux cotations BBSSY (écart médian du jour −0,1 à −0,8 bp, écart absolu médian 1 à 2 bp). Depuis 2022, elle passe 3 à 5 bp au-dessus de presque tous les titres ; le décalage du jour ramène l'écart absolu médian à 2 bp et le biais par segment à 2 bp au plus. Ce qui reste est surtout un effet coupon (zéro-coupons 2 bp plus chers que la médiane, coupons > 2,5 % 1,6 bp moins chers, 2024-2026) qu'une Svensson réestimée ne retirerait pas non plus ; le z-score, centré sur l'historique du titre, le neutralise.
+- resid_bp = 100·(rendement coté − modèle) : > 0 = bon marché.
+
+### z-score, carry, roll, trades de courbe
+- z = (x − moyenne) / écart-type sur les 60 dernières cotations du titre, celle du jour comprise ; rien après la date.
+- Carry 3 mois (bp de rendement) = rendement à terme − rendement comptant, prix à terme = prix sale · exp(r·h) − coupons reçus capitalisés, r = taux zéro Svensson 3 mois (proxy du repo GC ; pas de spécialités). Roll 3 mois = rendement modèle aujourd'hui − rendement modèle du même titre vieilli de 3 mois sur la même courbe. Positifs = gain d'un titre détenu.
+- Trades sur taux zéro Svensson : 2s10s = z10 − z2, 5s30s = z30 − z5, 2s5s10s = 2·z5 − z2 − z10 (bp). Carry et roll de la position qui gagne si la valeur monte, sensibilités égalisées : −Σ poids·(roll + carry) des points, roll(T) = z(T) − z(T − h), carry(T) = (z(T) − z(h))·h/(T − h), h = 0,25.
+- Sorties : `data/processed/bund_rv.parquet` (titre × date), `data/processed/bund_rv_trades.parquet`, snapshot `data/snapshots/bund_rv_observations.csv` (clé `bund_rv`) : `bund_rv_{isin}_{resid_bp,z,carry3m_bp,roll3m_bp}` et `bund_{2s10s,5s30s,2s5s10s}_{zc_bp,z,carry3m_bp,roll3m_bp}`, `available_at` = minuit Berlin du lendemain (heure de publication BBSSY non mesurée). Environ 100 Mo.
+
+### Backtest
+- Règle fixée avant tout résultat (commit `7300b16`) : |z| > 2 à la date t → position −signe(z) exécutée à la cotation suivante ; sortie à la cotation qui suit le premier changement de signe de z, ou 20 cotations après l'entrée. Un trade à la fois par série ; un trade ouvert en fin d'échantillon est écarté.
+- Gain = variation de l'écart (titres) ou du spread (trades) en bp, sans coûts de transaction ni carry. Aucun paramètre estimé : tout l'échantillon est hors échantillon pour la règle ; la table par année d'entrée en montre la stabilité. Le t affiché suppose des trades indépendants, ce qu'ils ne sont pas (titres corrélés un même jour).
+- Les prix BBSSY sont des cours de bourse quotidiens, pas des prix exécutables : un gain moyen inférieur à la fourchette (0,2 à 1 bp sur les Bunds) n'est pas un gain.

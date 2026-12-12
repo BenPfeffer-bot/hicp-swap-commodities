@@ -93,6 +93,7 @@ def test_short_first_coupon_is_priced_from_the_published_accrued():
     clean = dirty - c * (s - pd.Timestamp("2026-06-15")).days / 365
     got = R.rv(panel([d], c, mat, [clean], [y], [dirty]), sv([d], b0=3.0))
     assert got["yield"].iloc[0] == pytest.approx(y, abs=1e-7)
+    assert got[["carry_bp", "roll_bp"]].iloc[0].tolist() == pytest.approx([0, 0], abs=0.1)  # courbe plate
 
 
 def test_residual_is_zero_on_the_curve_positive_when_cheap_and_net_of_the_day_level():
