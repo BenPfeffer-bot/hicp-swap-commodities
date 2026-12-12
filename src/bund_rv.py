@@ -111,9 +111,11 @@ def bonds(raw: pd.DataFrame) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- écart à la courbe, carry, roll
 def zscore(x: pd.Series) -> pd.Series:
-    """(x − moyenne) / écart-type sur les W dernières observations, celle du jour comprise : rien après t."""
-    r = x.rolling(W)
-    return (x - r.mean()) / r.std()
+    """(x − moyenne) / écart-type sur les W dernières observations valides, celle du jour comprise : rien après t.
+    Une cotation rejetée (NaN) compte comme absente."""
+    v = x.dropna()
+    r = v.rolling(W)
+    return ((v - r.mean()) / r.std()).reindex(x.index)
 
 
 def _row(c, cd, d, clean, dirty, ren, par):
@@ -206,9 +208,9 @@ def run_backtest(panel: pd.DataFrame, tr: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for kind, df, key, x in (("bond", panel, "isin", "resid_bp"), ("trade", tr, "trade", "value_bp")):
         for k, g in df.groupby(key):
-            g = g.set_index("date")
+            g = g.dropna(subset=[x, "z"]).set_index("date")  # cotation rejetée : jour sans cotation, le trade continue
             rows += [(kind, k, *t) for t in backtest(g[x], g["z"])]
-    return pd.DataFrame(rows, columns=["kind", "series", "signal", "entry", "exit", "side", "pnl_bp"]).dropna(subset=["pnl_bp"])
+    return pd.DataFrame(rows, columns=["kind", "series", "signal", "entry", "exit", "side", "pnl_bp"])
 
 
 def summary(bt: pd.DataFrame) -> pd.DataFrame:

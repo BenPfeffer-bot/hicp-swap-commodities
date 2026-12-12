@@ -143,6 +143,22 @@ def test_zscore_uses_past_and_present_only():
     x2 = x.copy()
     x2.iloc[101:] = 1e6
     assert R.zscore(x2).iloc[:101].equals(z.iloc[:101])
+    gap = x.copy()
+    gap.iloc[70] = np.nan  # cotation rejetée : absente, pas de trou de 60 jours dans le z
+    zg = R.zscore(gap)
+    w = gap.iloc[100 - R.W: 101].dropna()
+    assert np.isnan(zg.iloc[70]) and zg.iloc[71:].notna().all()
+    assert zg.iloc[100] == pytest.approx((gap.iloc[100] - w.mean()) / w.std())
+
+
+def test_rejected_quote_neither_closes_a_trade_nor_drops_it():
+    d = pd.bdate_range("2026-01-01", periods=80)
+    x = pd.Series(np.r_[np.zeros(60), 10.0, 12, np.nan, 8, 3, 1, 0, 0, np.zeros(12)], index=d)
+    z = pd.Series(np.r_[np.zeros(60), 2.5, 2.0, np.nan, 1.0, 0.5, -0.1, 0, 0, np.zeros(12)], index=d)
+    panel = pd.DataFrame({"date": d, "isin": "DE0000000001", "resid_bp": x, "z": z})
+    trades = pd.DataFrame(columns=["date", "trade", "value_bp", "z"])
+    got = R.run_backtest(panel, trades)
+    assert got[["entry", "exit", "pnl_bp"]].values.tolist() == [[d[61], d[66], 12.0]]
 
 
 def test_curve_trades_on_zero_rates_with_hand_carry_and_roll():

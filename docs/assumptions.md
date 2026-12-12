@@ -133,12 +133,13 @@ Code : `src/bund_rv.py`, commandes `python -m src.bund_rv fetch`, `build`, `scre
 - resid_bp = 100·(rendement coté − modèle) : > 0 = bon marché.
 
 ### z-score, carry, roll, trades de courbe
-- z = (x − moyenne) / écart-type sur les 60 dernières cotations du titre, celle du jour comprise ; rien après la date.
+- z = (x − moyenne) / écart-type sur les 60 dernières cotations valides du titre, celle du jour comprise ; rien après la date. Une cotation rejetée compte comme absente (ni z, ni trou dans les jours suivants).
 - Carry 3 mois (bp de rendement) = rendement à terme − rendement comptant, prix à terme = prix sale · exp(r·h) − coupons reçus capitalisés, r = taux zéro Svensson 3 mois (proxy du repo GC ; pas de spécialités). Roll 3 mois = rendement modèle aujourd'hui − rendement modèle du même titre vieilli de 3 mois sur la même courbe. Positifs = gain d'un titre détenu.
 - Trades sur taux zéro Svensson : 2s10s = z10 − z2, 5s30s = z30 − z5, 2s5s10s = 2·z5 − z2 − z10 (bp). Carry et roll de la position qui gagne si la valeur monte, sensibilités égalisées : −Σ poids·(roll + carry) des points, roll(T) = z(T) − z(T − h), carry(T) = (z(T) − z(h))·h/(T − h), h = 0,25.
 - Sorties : `data/processed/bund_rv.parquet` (titre × date), `data/processed/bund_rv_trades.parquet`, snapshot `data/snapshots/bund_rv_observations.csv` (clé `bund_rv`) : `bund_rv_{isin}_{resid_bp,z,carry3m_bp,roll3m_bp}` et `bund_{2s10s,5s30s,2s5s10s}_{zc_bp,z,carry3m_bp,roll3m_bp}`, `available_at` = minuit Berlin du lendemain (heure de publication BBSSY non mesurée). Environ 100 Mo.
 
 ### Backtest
-- Règle fixée avant tout résultat (commit `7300b16`) : |z| > 2 à la date t → position −signe(z) exécutée à la cotation suivante ; sortie à la cotation qui suit le premier changement de signe de z, ou 20 cotations après l'entrée. Un trade à la fois par série ; un trade ouvert en fin d'échantillon est écarté.
+- Règle fixée avant tout résultat (commit `7300b16`) : |z| > 2 à la date t → position −signe(z) exécutée à la cotation suivante ; sortie à la cotation qui suit le premier changement de signe de z, ou 20 cotations après l'entrée. Un trade à la fois par série ; un trade ouvert en fin d'échantillon est écarté. Une cotation rejetée pendant un trade est sautée : le trade continue à la cotation valide suivante, comptée dans les 20.
+- Univers choisi d'après l'avenir : BBSSY ne garde que les titres échus depuis 2022 environ (voir Source). Avant 2020, le backtest ne voit donc que les titres qui ont survécu, surtout des longs.
 - Gain = variation de l'écart (titres) ou du spread (trades) en bp, sans coûts de transaction ni carry. Aucun paramètre estimé : tout l'échantillon est hors échantillon pour la règle ; la table par année d'entrée en montre la stabilité. Le t affiché suppose des trades indépendants, ce qu'ils ne sont pas (titres corrélés un même jour).
 - Les prix BBSSY sont des cours de bourse quotidiens, pas des prix exécutables : un gain moyen inférieur à la fourchette (0,2 à 1 bp sur les Bunds) n'est pas un gain.
