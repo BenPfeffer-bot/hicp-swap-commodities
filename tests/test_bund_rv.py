@@ -206,7 +206,7 @@ def test_cost_table_by_bucket_and_period_converts_cents_with_each_bond_dv01():
     got = R.cost_table(bt, p.drop(columns="pnl_bp"))
     dv01 = [(clean_at_yield(c, m, d, y - 0.005) - clean_at_yield(c, m, d, y + 0.005)) for _, d, c, m, _, y, _ in
             p.itertuples(index=False)]
-    for (bucket, period, pnl), dv in zip([("0-2y", "<2022", 2.0), ("15y+", "2022+", -0.5)], dv01):
+    for (bucket, period, pnl), dv in zip([("1-2y", "<2022", 2.0), ("15y+", "2022+", -0.5)], dv01):
         for key in (period, "all"):
             r = got.loc[(bucket, key)]
             assert r["n"] == 1 and r["mean_bp"] == pnl

@@ -225,7 +225,7 @@ def summary(bt: pd.DataFrame) -> pd.DataFrame:
 # Bid-offer cash en centimes de prix (pour 100 de nominal) par maturité résiduelle, cas bas et haut.
 # Sources, chiffres et correspondance des tranches : docs/assumptions.md, « Backtest après coûts ».
 COST_CENTS = pd.DataFrame({"low": [0.5, 1.0, 1.8, 1.8, 2.0], "high": [6.57, 7.78, 19.39, 65.99, 65.99]},
-                          index=["0-2y", "2-5y", "5-10y", "10-15y", "15y+"])
+                          index=["1-2y", "2-5y", "5-10y", "10-15y", "15y+"])
 
 
 def _dv01(c: float, mat: pd.Timestamp, d: pd.Timestamp, y: float) -> float:
@@ -240,7 +240,7 @@ def cost_table(bt: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
     en bp de rendement par la DV01 du titre à l'entrée ; net bas et haut ; point mort en centimes (en bp : mean_bp)."""
     b = bt[bt["kind"] == "bond"].merge(panel[["isin", "date", "coupon", "maturity", "years", "yield"]],
                                        left_on=["series", "entry"], right_on=["isin", "date"])
-    b["bucket"] = pd.cut(b["years"], [0, 2, 5, 10, 15, np.inf], labels=COST_CENTS.index)
+    b["bucket"] = pd.cut(b["years"], [0, 2, 5, 10, 15, np.inf], labels=COST_CENTS.index)  # rv : rien sous 1 an
     b["bp_per_cent"] = [0.01 / _dv01(*r) for r in zip(b["coupon"], b["maturity"], b["entry"], b["yield"])]
     for case in COST_CENTS:
         b[f"net_{case}"] = b["pnl_bp"] - b["bp_per_cent"] * b["bucket"].map(COST_CENTS[case]).astype(float)
