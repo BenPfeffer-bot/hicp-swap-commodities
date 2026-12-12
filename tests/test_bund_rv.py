@@ -1,0 +1,178 @@
+"""Valeur relative Bund sur données synthétiques : titres, échéance déduite, écart à la courbe, z-score, carry/roll, backtest."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from src import breakeven as B
+from src import bund_rv as R
+
+D = pd.Timestamp("2026-12-07")
+
+
+def sv(dates, b0=2.0, b1=0.0):
+    return pd.DataFrame({"date": dates, "B0": b0, "B1": b1, "B2": 0.0, "B3": 0.0, "T1": 1.5, "T2": 10.0})
+
+
+def clean_at_yield(c, mat, d, y):
+    t, cf, ai, frac = B.cashflows(c, mat, B._settle(d))
+    return (cf / (1 + y / 100) ** (frac + np.arange(len(cf)))).sum() - ai
+
+
+def raw_rows(isin, title, d, clean, ren):
+    return pd.DataFrame({"date": d, "isin": isin, "title": title, "item": ["KCP", "KDP", "REN"], "value": [clean, clean, ren]})
+
+
+def test_titles_give_coupon_maturity_year_and_green_and_drop_benchmarks_and_linkers():
+    raw = pd.concat([raw_rows("DE0001102614", "DE0001102614 / Kurs / 1,800 / Anl.v.2022 (2053) Syndikatsverfahren", D, 70.0, 3.5),
+                     raw_rows("DE000BU22106", "DE000BU22106 / Rendite /1,900 / Bundesschatzanw. v.25(27)", D, 99.0, 2.9),
+                     raw_rows("DE000BU3Z005", "DE000BU3Z005 / Rendite / 2,300 / Grüne Anl.v.2023 (2033)", D, 96.0, 3.0),
+                     raw_rows("DE0001030583", "DE0001030583 / Rendite / 0,000 / Inflationsindex. Anl.v.21(33)", D, 99.0, 1.1),
+                     raw_rows("000000WT1010", "Rendite der jeweils jüngsten Bundesanleihe 10 Jahren", D, np.nan, 3.1)])
+    got = R.titles(raw).set_index("isin")
+    assert sorted(got.index) == ["DE0001102614", "DE000BU22106", "DE000BU3Z005"]
+    assert got.loc["DE0001102614", ["coupon", "year", "green"]].tolist() == [1.8, 2053, False]
+    assert got.loc["DE000BU22106", ["coupon", "year", "green"]].tolist() == [1.9, 2027, False]
+    assert got.loc["DE000BU3Z005", "green"]
+
+
+def quotes(c, mat, dates, ren, start=None):
+    """Cotations arrondies comme BBSSY ; start = début des intérêts d'un 1er coupon irrégulier."""
+    q = pd.DataFrame({"date": pd.to_datetime(dates), "ren": ren})
+    rows = []
+    for d, y in zip(q["date"], q["ren"]):
+        s = B._settle(d)
+        t, cf, ai, frac = B.cashflows(c, mat, s)
+        if start is not None and s < pd.Timestamp(start) + pd.DateOffset(years=1, months=2) and t[0] < 1:
+            first = (mat - pd.DateOffset(years=len(cf) - 1) - pd.Timestamp(start)).days / 365
+            cf[0], ai = c * first, c * (s - pd.Timestamp(start)).days / 365
+        dirty = (cf / (1 + y / 100) ** (frac + np.arange(len(cf)))).sum()
+        rows.append((round(dirty - ai, 3), round(dirty - ai, 3) + round(ai, 4)))
+    q[["clean", "dirty"]] = rows
+    return q
+
+
+@pytest.mark.parametrize("c, mat", [(1.8, "2053-08-15"), (0.0, "2027-04-16"), (2.2, "2028-03-10")])
+def test_maturity_is_the_day_that_reconciles_accrued_or_price_and_yield(c, mat):
+    mat = pd.Timestamp(mat)
+    q = quotes(c, mat, ["2025-06-03", "2025-11-20", "2026-12-07"], [2.6, 2.9, 3.1])
+    assert R.infer_maturity(c, mat.year, q, accrued=c > 0) == mat
+    assert R.infer_maturity(c, mat.year, q.assign(dirty=np.nan), accrued=False) == mat or c > 0  # prix seul : flou si c > 0
+
+
+def test_long_first_coupon_does_not_fool_the_maturity():
+    """Schatz 3,1 % émis le 2023-07-18, 1er coupon le 2024-09-18, échéance 2025-09-18 (cas réel BBSSY)."""
+    mat = pd.Timestamp("2025-09-18")
+    dates = pd.bdate_range("2023-07-20", "2024-11-29", freq="7B")
+    raw = quotes(3.1, mat, dates, np.linspace(3.0, 2.5, len(dates)), start="2023-07-18")
+    raw = raw.melt(["date"], ["clean", "dirty", "ren"], "item", "value").replace({"clean": "KCP", "dirty": "KDP", "ren": "REN"})
+    raw = raw.assign(isin="DE000BU22023", title="DE000BU22023 / Kurs / 3,100 / Bundesschatzanw. v.23(25)")
+    assert (R.bonds(raw)["maturity"] == mat).all()
+
+
+def test_fast_flows_match_breakeven_cashflows():
+    for c, mat, s in [(1.8, "2053-08-15", "2026-12-09"), (0.0, "2027-04-16", "2026-04-16"), (2.5, "2031-02-15", "2027-02-14")]:
+        mat, s = pd.Timestamp(mat), pd.Timestamp(s)
+        t, cf, ai, frac = B.cashflows(c, mat, s)
+        t2, cf2, ai2, e2 = R.flows(c, R.coupon_dates(mat), s)
+        assert np.allclose(t2, t) and np.allclose(cf2, cf) and ai2 == pytest.approx(ai)
+        assert np.allclose(e2, frac + np.arange(len(cf)))
+
+
+def panel(d, c, mat, clean, ren, dirty=np.nan):
+    return pd.DataFrame({"date": pd.to_datetime(d), "isin": "DE0000000001", "coupon": c, "maturity": pd.Timestamp(mat),
+                         "green": False, "clean": clean, "dirty": dirty, "ren": ren})
+
+
+def test_short_first_coupon_is_priced_from_the_published_accrued():
+    d, mat, c = pd.Timestamp("2026-08-03"), pd.Timestamp("2028-09-15"), 2.7  # intérêts courus depuis le 15 juin
+    s = B._settle(d)
+    t, cf, _, frac = B.cashflows(c, mat, s)
+    cf[0] = c * 92 / 365
+    dirty = (cf * np.exp(-0.03 * t)).sum()  # sur une courbe plate à 3 % continu
+    y = B.ytm(cf, frac, dirty)
+    clean = dirty - c * (s - pd.Timestamp("2026-06-15")).days / 365
+    got = R.rv(panel([d], c, mat, [clean], [y], [dirty]), sv([d], b0=3.0))
+    assert got["yield"].iloc[0] == pytest.approx(y, abs=1e-7)
+
+
+def test_residual_is_zero_on_the_curve_positive_when_cheap_and_net_of_the_day_level():
+    def on_curve(c, mat, b0):
+        t, cf, ai, frac = B.cashflows(c, pd.Timestamp(mat), B._settle(D))
+        dirty = (cf * np.exp(-b0 / 100 * t)).sum()
+        return dirty - ai, B.ytm(cf, frac, dirty), (cf, frac, ai)
+    bonds = [("2.5", 2.5, "2036-02-15", 0.0), ("1.0", 1.0, "2030-08-15", 0.0), ("0.0", 0.0, "2045-08-15", 0.0)]
+    rows = []
+    for isin, c, mat, _ in bonds:
+        clean, y, _ = on_curve(c, mat, 3.0)
+        rows.append((D, isin, c, pd.Timestamp(mat), False, clean, np.nan, y))
+    clean, y, (cf, frac, ai) = on_curve(2.5, "2036-02-15", 3.0)
+    cheap = B.ytm(cf, frac, clean - 1.0 + ai)
+    rows.append((D, "cheap", 2.5, pd.Timestamp("2036-02-15"), False, clean - 1.0, np.nan, cheap))
+    df = pd.DataFrame(rows, columns=["date", "isin", "coupon", "maturity", "green", "clean", "dirty", "ren"])
+    got = R.rv(df, sv([D], b0=3.0)).set_index("isin")
+    assert got.loc[["2.5", "1.0", "0.0"], "resid_bp"].tolist() == pytest.approx([0, 0, 0], abs=1e-5)
+    assert got.loc["cheap", "resid_bp"] == pytest.approx(100 * (cheap - y), abs=1e-4) and got.loc["cheap", "resid_bp"] > 10
+    # courbe Bundesbank 5 bp trop haute ce jour-là : le niveau du jour (médiane des écarts) est retiré
+    up = R.rv(df, sv([D], b0=3.05)).set_index("isin")
+    assert up["resid_bp"].tolist() == pytest.approx(got["resid_bp"].tolist(), abs=0.2)
+    assert (up["yield"] - up["model"]).mul(100).tolist() == pytest.approx(up["resid_bp"].tolist())
+
+
+def test_price_far_from_published_yield_is_a_bad_print():
+    mat = pd.Timestamp("2036-02-15")
+    got = R.rv(panel([D], 2.5, mat, [clean_at_yield(2.5, mat, D, 3.0)], [3.05]), sv([D], b0=3.0))
+    assert np.isnan(got["resid_bp"].iloc[0])
+
+
+def test_carry_and_roll_vanish_on_a_flat_curve_and_are_positive_on_a_steep_one():
+    mat = pd.Timestamp("2036-02-15")
+    y = round(100 * np.expm1(0.03), 4)  # rendement annuel d'une courbe plate à 3 % continu
+    flat = R.rv(panel([D], 2.5, mat, [clean_at_yield(2.5, mat, D, y)], [y]), sv([D], b0=3.0))
+    assert flat[["carry_bp", "roll_bp"]].iloc[0].tolist() == pytest.approx([0, 0], abs=0.05)
+    steep = R.rv(panel([D], 2.5, mat, [clean_at_yield(2.5, mat, D, 3.0)], [3.0]), sv([D], b0=3.5, b1=-2.0))
+    assert steep["carry_bp"].iloc[0] > 1 and 0.5 < steep["roll_bp"].iloc[0] < 1.5  # pente zéro ≈ 3,3 bp/an vers 10 ans
+
+
+def test_zscore_uses_past_and_present_only():
+    x = pd.Series(np.random.default_rng(0).normal(size=200))
+    z = R.zscore(x)
+    assert z.iloc[: R.W - 1].isna().all()
+    w = x.iloc[100 - R.W + 1: 101]
+    assert z.iloc[100] == pytest.approx((x.iloc[100] - w.mean()) / w.std())
+    x2 = x.copy()
+    x2.iloc[101:] = 1e6
+    assert R.zscore(x2).iloc[:101].equals(z.iloc[:101])
+
+
+def test_curve_trades_on_zero_rates_with_hand_carry_and_roll():
+    curve = sv([D], b0=3.5, b1=-2.0)
+    got = R.trades(curve).set_index("trade")
+    z = lambda t: B.svensson(curve[B.SV_COLS].iloc[0].to_numpy(), np.array([t]))[0]  # noqa: E731
+    cr = lambda T: (z(T) - z(T - R.H)) + (z(T) - z(R.H)) * R.H / (T - R.H)  # noqa: E731
+    assert got.loc["2s10s", "value_bp"] == pytest.approx(100 * (z(10) - z(2)))
+    assert got.loc["2s5s10s", "value_bp"] == pytest.approx(100 * (2 * z(5) - z(2) - z(10)))
+    assert got.loc["5s30s", "carry_bp"] + got.loc["5s30s", "roll_bp"] == pytest.approx(100 * (cr(5) - cr(30)))
+    flat = R.trades(sv([D])).set_index("trade")
+    assert flat[["value_bp", "carry_bp", "roll_bp"]].abs().max().max() == pytest.approx(0, abs=1e-9)
+
+
+def test_backtest_enters_next_day_exits_on_zero_cross_or_time_cap():
+    d = pd.bdate_range("2026-01-01", periods=8)
+    x = pd.Series([0, 10, 12, 8, 3, 1, 0, 0], index=d, dtype=float)
+    z = pd.Series([0, 2.5, 2.0, 1.0, 0.5, -0.1, 0, 0], index=d)
+    got = R.backtest(x, z)
+    assert got == [(d[1], d[2], d[6], -1.0, 12.0)]  # vend à 12 le lendemain, croise 0 le 6e, sort à 0 le 7e
+    z_stuck = pd.Series([0, 2.5] + [2.4] * 30, index=pd.bdate_range("2026-01-01", periods=32))
+    x_stuck = pd.Series(np.arange(32.0), index=z_stuck.index)
+    (_, a, e, side, pnl), = R.backtest(x_stuck, z_stuck)
+    assert (x_stuck[e] - x_stuck[a], side, pnl) == (R.N_MAX, -1.0, -R.N_MAX)  # sortie au plafond, encore ouvert après : rien
+
+
+def test_backtest_finds_reversion_in_a_mean_reverting_series_and_not_in_a_random_walk():
+    rng = np.random.default_rng(1)
+    e = rng.normal(size=3000)
+    ar = pd.Series(e).ewm(alpha=0.3, adjust=False).mean()  # AR(1) phi = 0.7
+    rw = pd.Series(e).cumsum()
+    pnl = lambda s: np.array([p for *_, p in R.backtest(s, R.zscore(s))])  # noqa: E731
+    assert pnl(ar).mean() > 0.2 and (pnl(ar) > 0).mean() > 0.6
+    assert abs(pnl(rw).mean()) < 0.5 * pnl(rw).std()
