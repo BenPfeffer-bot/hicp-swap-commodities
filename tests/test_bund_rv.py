@@ -193,3 +193,26 @@ def test_backtest_finds_reversion_in_a_mean_reverting_series_and_not_in_a_random
     pnl = lambda s: np.array([p for *_, p in R.backtest(s, R.zscore(s))])  # noqa: E731
     assert pnl(ar).mean() > 0.2 and (pnl(ar) > 0).mean() > 0.6
     assert abs(pnl(rw).mean()) < 0.5 * pnl(rw).std()
+
+
+def test_cost_table_by_bucket_and_period_converts_cents_with_each_bond_dv01():
+    """Trade 1 : 1,5 an, avant 2022 ; trade 2 : 20 ans, 2022 ; coût = centimes / (100 × DV01 du titre à l'entrée)."""
+    rows = [("DE0000000001", "2020-03-02", 0.0, "2021-09-10", 1.5, 0.4, 2.0),
+            ("DE0000000002", "2022-05-02", 2.5, "2042-07-04", 20.2, 1.2, -0.5)]
+    p = pd.DataFrame(rows, columns=["isin", "date", "coupon", "maturity", "years", "yield", "pnl_bp"])
+    p[["date", "maturity"]] = p[["date", "maturity"]].apply(pd.to_datetime)
+    bt = p.assign(kind="bond", series=p["isin"], entry=p["date"])[["kind", "series", "entry", "pnl_bp"]]
+    bt = pd.concat([bt, pd.DataFrame({"kind": ["trade"], "series": ["2s10s"], "entry": [p["date"][0]], "pnl_bp": [9.0]})])
+    got = R.cost_table(bt, p.drop(columns="pnl_bp"))
+    dv01 = [(clean_at_yield(c, m, d, y - 0.005) - clean_at_yield(c, m, d, y + 0.005)) for _, d, c, m, _, y, _ in
+            p.itertuples(index=False)]
+    for (bucket, period, pnl), dv in zip([("0-2y", "<2022", 2.0), ("15y+", "2022+", -0.5)], dv01):
+        for key in (period, "all"):
+            r = got.loc[(bucket, key)]
+            assert r["n"] == 1 and r["mean_bp"] == pnl
+            for case in ("low", "high"):
+                cost = R.COST_CENTS.loc[bucket, case] / (100 * dv)
+                assert r[f"cost_{case}_bp"] == pytest.approx(cost, rel=1e-4)
+                assert r[f"net_{case}_bp"] == pytest.approx(pnl - cost, rel=1e-4)
+            assert r["be_cents"] == pytest.approx(100 * dv * pnl, rel=1e-4)  # spread en centimes qui annule le gain
+    assert ("2-5y", "all") not in got.index

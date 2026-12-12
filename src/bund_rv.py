@@ -9,7 +9,7 @@ Formes :
   carry_bp, roll_bp (gain en bp de rendement d'un titre détenu 3 mois, financé au taux zéro 3 mois, courbe inchangée)
 - trades `trades(sv)` : date, trade, value_bp (sur taux zéro), z, carry_bp, roll_bp (pour la position gagnante si value monte)
 Sources, choix de courbe et limites : `docs/assumptions.md`, section « Valeur relative Bund ».
-Usage : python -m src.bund_rv {fetch|build|screen|backtest}   (après `python -m src.breakeven fetch`)
+Usage : python -m src.bund_rv {fetch|build|screen|backtest [--costs]}   (après `python -m src.breakeven fetch`)
 """
 from __future__ import annotations
 
@@ -222,6 +222,41 @@ def summary(bt: pd.DataFrame) -> pd.DataFrame:
                          "median_bp": p.median(), "t": p.mean() / p.std() * np.sqrt(p.size())})
 
 
+# Bid-offer cash en centimes de prix (pour 100 de nominal) par maturité résiduelle, cas bas et haut.
+# Sources, chiffres et correspondance des tranches : docs/assumptions.md, « Backtest après coûts ».
+COST_CENTS = pd.DataFrame({"low": [0.5, 1.0, 1.8, 1.8, 2.0], "high": [6.57, 7.78, 19.39, 65.99, 65.99]},
+                          index=["0-2y", "2-5y", "5-10y", "10-15y", "15y+"])
+
+
+def _dv01(c: float, mat: pd.Timestamp, d: pd.Timestamp, y: float) -> float:
+    """Variation du prix sale (points pour 100) pour 1 bp de rendement ISMA y (%), au règlement de d."""
+    _, cf, _, e = flows(c, coupon_dates(mat), B._settle(d))
+    return (e * cf * (1 + y / 100) ** (-e - 1)).sum() / 1e4
+
+
+def cost_table(bt: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
+    """Trades sur titres, par tranche de maturité résiduelle à l'entrée et période d'entrée (<2022, 2022+, all) : gain
+    brut comme summary ; coût = un bid-offer complet par aller-retour (moitié à l'entrée, moitié à la sortie), converti
+    en bp de rendement par la DV01 du titre à l'entrée ; net bas et haut ; point mort en centimes (en bp : mean_bp)."""
+    b = bt[bt["kind"] == "bond"].merge(panel[["isin", "date", "coupon", "maturity", "years", "yield"]],
+                                       left_on=["series", "entry"], right_on=["isin", "date"])
+    b["bucket"] = pd.cut(b["years"], [0, 2, 5, 10, 15, np.inf], labels=COST_CENTS.index)
+    b["bp_per_cent"] = [0.01 / _dv01(*r) for r in zip(b["coupon"], b["maturity"], b["entry"], b["yield"])]
+    for case in COST_CENTS:
+        b[f"net_{case}"] = b["pnl_bp"] - b["bp_per_cent"] * b["bucket"].map(COST_CENTS[case]).astype(float)
+    b["period"] = np.where(b["entry"] < pd.Timestamp("2022-01-01"), "<2022", "2022+")
+    b = pd.concat([b, b.assign(period="all")])
+    g = b.assign(period=pd.Categorical(b["period"], ["<2022", "2022+", "all"])).groupby(["bucket", "period"], observed=True)
+    p = g["pnl_bp"]
+    out = pd.DataFrame({"n": p.size(), "hit": p.apply(lambda s: (s > 0).mean()), "mean_bp": p.mean(),
+                        "median_bp": p.median(), "t": p.mean() / p.std() * np.sqrt(p.size())})
+    for case in COST_CENTS:
+        out[f"cost_{case}_bp"] = out["mean_bp"] - g[f"net_{case}"].mean()
+        out[f"net_{case}_bp"] = g[f"net_{case}"].mean()
+    out["be_cents"] = p.sum() / g["bp_per_cent"].sum()
+    return out
+
+
 # ---------------------------------------------------------------- commandes
 def snapshot_obs(panel: pd.DataFrame, tr: pd.DataFrame) -> pd.DataFrame:
     cols = {"resid_bp": "resid_bp", "z": "z", "carry_bp": "carry3m_bp", "roll_bp": "roll3m_bp"}
@@ -290,23 +325,29 @@ def cmd_screen(n: int = 5) -> int:
     return 0
 
 
-def cmd_backtest() -> int:
+def cmd_backtest(costs: bool = False) -> int:
     if (loaded := _load()) is None:
         return 1
     bt = run_backtest(*loaded)
     print(f"Règle fixée a priori : entrée |z| > {Z_IN} (z sur {W} obs.), exécution à l'observation suivante, sortie au "
           f"changement de signe de z ou après {N_MAX} obs. ; gain = variation de l'écart (bp), sans coûts ni carry.")
     print(summary(bt).round(2).to_string())
+    if costs:
+        print("\nTitres par maturité résiduelle à l'entrée : coût = un bid-offer complet par aller-retour, centimes "
+              "convertis en bp par la DV01 à l'entrée (cas bas, haut) ; point mort = mean_bp en bp, be_cents en prix.")
+        print(COST_CENTS.rename(columns=lambda c: f"{c}_cents").T.to_string())
+        print(cost_table(bt, loaded[0]).round(2).to_string())
     return 0
 
 
 if __name__ == "__main__":
     cmds = {"fetch": cmd_fetch, "build": cmd_build, "screen": cmd_screen, "backtest": cmd_backtest}
-    if sys.argv[1:] not in [[c] for c in cmds]:
-        print(f"usage: python -m src.bund_rv {{{'|'.join(cmds)}}}", file=sys.stderr)
+    if sys.argv[1:] not in [[c] for c in cmds] + [["backtest", "--costs"]]:
+        print(f"usage: python -m src.bund_rv {{{'|'.join(cmds)}}}   (backtest --costs : par maturité, après coûts)",
+              file=sys.stderr)
         sys.exit(2)
     try:
-        sys.exit(cmds[sys.argv[1]]())
+        sys.exit(cmd_backtest(costs=True) if sys.argv[2:] else cmds[sys.argv[1]]())
     except requests.RequestException as e:
         print(f"erreur réseau : {type(e).__name__}", file=sys.stderr)
         sys.exit(1)
