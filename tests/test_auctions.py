@@ -62,7 +62,7 @@ def test_parse_de_refuses_a_moved_column():
 
 
 @pytest.mark.parametrize("s, v", [("3.898,69", 3898.69), ("98,23", 98.23), ("336.93", 336.93), ("0.00", 0.0),
-                                  ("199.835,00", 199835.0), ("1,186.63", 1186.63), ("12", 12.0)])
+                                  ("199.835,00", 199835.0), ("1,186.63", 1186.63), ("12", 12.0), ("-0,123", -0.123)])
 def test_es_number_reads_both_decimal_marks(s, v):
     assert A.es_number(s) == pytest.approx(v)
 
@@ -109,6 +109,15 @@ def test_parse_es_bond_and_bill_with_madrid_1pm_utc():
     assert bill["instrument"] == "letra" and np.isnan(bill["coupon"]) and bill["avg_price"] == 99.369
     assert bill["stop_yield"] == 2.732 and bill["available_at"] == pd.Timestamp("2026-07-09 11:00", tz="UTC")  # CEST
     assert b["source_url"] == "u305299"
+    for text, coupon in (("O  2,15% (TM 10y 3m)", 2.15), ("GOVERNMENT BOND 5.15% (T10 10 years)", 5.15), ("O €i 1", 1.0)):
+        assert A.parse_es(es_raw([(1, "OBLIGACIONES", [*BONO[:1], ("Coupon", text), *BONO[2:]])]))["coupon"][0] == coupon
+    raw = es_raw([(305299, "BONOS", BONO)])
+    late = raw.assign(retrieved_at=raw["retrieved_at"] + pd.to_timedelta(range(len(raw)), unit="ms"))
+    assert A.parse_es(late)["retrieved_at"].tolist() == [raw["retrieved_at"].iloc[0]]  # une fiche, une ligne
+    twice = es_raw([(1, "BONOS", BONO), (2, "BONOS", BONO), (3, "BONOS", [*BONO[:-2], ("Cover ratio", "9,99")])])
+    assert A.parse_es(twice)["source_url"].tolist() == ["u1", "u3"]  # doublon identique retiré, l'autre gardé
+    with pytest.raises(ValueError, match="doublons"):
+        A.observations(A.parse_es(twice))
 
 
 LISTING = ('<a href="https://x/r?p_p_id=P&amp;{p}entryId=305299&amp;{p}type=BONOS">a</a>'

@@ -98,9 +98,10 @@ def es_url(**params) -> str:
 
 
 def es_number(s: str) -> float:
-    """« 3.898,69 », « 98,23 », « 336.93 » (2e tour) : le dernier séparateur est la décimale. « [1] », « - » -> NaN."""
+    """« 3.898,69 », « 98,23 », « 336.93 » (2e tour), « -0,123 » : le dernier séparateur est la décimale.
+    « [1] », « - » -> NaN."""
     s = s.strip()
-    if not re.fullmatch(r"\d[\d.,]*", s):
+    if not re.fullmatch(r"-?\d[\d.,]*", s):
         return np.nan
     i = max(s.rfind(","), s.rfind("."))
     return float(s) if i < 0 else float(re.sub(r"[.,]", "", s[:i]) + "." + s[i + 1:])
@@ -129,10 +130,10 @@ def fetch_es(get: Callable[[str], str], known: set[int]) -> Iterator[pd.DataFram
             if i in known:
                 continue
             url = es_url(entryId=i, type=t)
-            pairs = parse_es_entry(get(url))
+            pairs, at = parse_es_entry(get(url)), pd.Timestamp.now(tz="UTC")
             if not pairs:
                 print(f"fiche ES {i} sans tableau, reprise au prochain fetch", file=sys.stderr)
-            rows += [(i, t, url, pd.Timestamp.now(tz="UTC"), k, v) for k, v in pairs]
+            rows += [(i, t, url, at, k, v) for k, v in pairs]
         yield pd.DataFrame(rows, columns=ES_RAW_COLS)
 
 
@@ -140,13 +141,14 @@ def parse_es(raw: pd.DataFrame) -> pd.DataFrame:
     """Brut ES -> une ligne par fiche. Prix moyen ex-coupon (sinon, Letras, le seul publié) ; pas d'ISIN : label =
     échéance AAAAMMJJ + « _coupon »."""
     rows = []
-    for (i, typ, url, at), g in raw.groupby(["entry_id", "type", "url", "retrieved_at"], sort=False):
+    for i, g in raw.groupby("entry_id", sort=False):
+        typ, url, at = g["type"].iloc[0], g["url"].iloc[0], g["retrieved_at"].min()
         d = dict(zip(g["label"][::-1], g["text"][::-1]))  # première occurrence d'une étiquette
         if not {"Auction date", "Maturity date"} <= d.keys():
             raise ValueError(f"fiche ES {i} sans date d'adjudication ou d'échéance")
         mat = pd.to_datetime(d["Maturity date"], format="%m/%d/%Y")
-        c = re.search(r"(\d+(?:\.\d+)?)\s*%", d.get("Coupon", ""))
-        coupon = float(c[1]) if c else np.nan
+        c = re.search(r"\d+(?:[.,]\d+)?", d.get("Coupon", ""))  # « B 2.35% », « O  2,15% (TM 10y 3m) », « O €i 1 »
+        coupon = es_number(c[0]) if c else np.nan
         rows.append({"office": "es", "date": pd.to_datetime(d["Auction date"], format="%m/%d/%Y"),
                      "instrument": ES_TYPES.get(typ, typ.lower()), "isin": np.nan,
                      "label": f"{mat:%Y%m%d}" + (f"_{coupon:g}" if c else ""), "coupon": coupon, "maturity": mat,
@@ -154,7 +156,9 @@ def parse_es(raw: pd.DataFrame) -> pd.DataFrame:
                      "avg_price": es_number(d.get("Weighted average price (excoupon)", d.get("Weighted average price", ""))),
                      "stop_yield": es_number(d.get("Stop-out rate", d.get("Tipo de interés marginal", ""))),
                      "source_url": url, "retrieved_at": at})
-    w = pd.DataFrame(rows).reindex(columns=COLS)
+    # Le Tesoro publie parfois la même adjudication sous deux fiches (5 cas de 2018 à 2023) : un doublon identique est
+    # retiré, un doublon aux chiffres différents échoue dans check_frame.
+    w = pd.DataFrame(rows).reindex(columns=COLS).drop_duplicates(["date", "label", *MEASURES[:-1]], ignore_index=True)
     # shortcut: « publié le jour même » non mesuré ; 13:00 Madrid prudent, à remplacer par le relevé en direct.
     w["available_at"] = _at(w["date"], 13, "Europe/Madrid")
     return w
