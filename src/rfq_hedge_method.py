@@ -7,7 +7,7 @@ hedge(ev, hist) -> tableau (len(ev), 4) : nominal de FGBS, FGBM, FGBL, FGBX vend
   end1 < t0, ou end1 < 1er janvier de l'année de t0 pour un ajustement par pli ; l'évaluateur le vérifie.
 Interdits : paramètre propre à un titre ou à une date, indicatrice de calendrier, statistique sur tout le développement.
 
-Méthode : B3 (durées partielles) × λ par tranche de maturité, λ = pente sans constante du P&L du titre sur le P&L de
+Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
 la couverture B3 (en bp de DV01), réestimée au 1er de chaque mois sur les 12 mois précédents (end1 < 1er du mois).
 """
 from __future__ import annotations
@@ -19,15 +19,20 @@ from src import rfq_hedge as H
 
 K = H.K
 WINDOW = pd.DateOffset(months=12)
+BINS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 35, np.inf]
+
+
+def _bin(df: pd.DataFrame) -> np.ndarray:
+    return np.digitize(df["years"].to_numpy(), BINS)
 
 
 def _fit(past: pd.DataFrame) -> dict:
     w = H.weights(past, "B3")
     y = (past["dprice1"] - past["fund1"]).to_numpy() / past["dv01"].to_numpy()
     x = np.where(w == 0, 0.0, w * past[[f"dF1_{k}" for k in K]].to_numpy()).sum(axis=1) / past["dv01"].to_numpy()
-    out = {}
-    for b in K:
-        m = (past["bucket"] == b).to_numpy()
+    out, bins = {}, _bin(past)
+    for b in np.unique(bins):
+        m = bins == b
         if m.sum() >= 250:
             out[b] = float(x[m] @ y[m] / (x[m] @ x[m]))
     return out
@@ -39,6 +44,6 @@ def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
     for m0 in month.unique():
         lam = _fit(hist[(hist["end1"] < m0) & (hist["end1"] >= m0 - WINDOW)])
         for b, g in lam.items():
-            m = ((month == m0) & (ev["bucket"] == b)).to_numpy()
+            m = (month == m0).to_numpy() & (_bin(ev) == b)
             w[m] *= g
     return w
