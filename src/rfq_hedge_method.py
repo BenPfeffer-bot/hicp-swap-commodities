@@ -10,8 +10,7 @@ Interdits : paramètre propre à un titre ou à une date, indicatrice de calendr
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
 la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 3 mois.
 Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = RIDGE × moyenne de la diagonale de ZᵀKZ) sur les
-mouvements des 4 futures en bp de leur CTD ; w_k += δ_k × DV01 titre / DV01 future k. Sommes d'une classe lissées :
-+ ½ de chacune des deux classes voisines.
+mouvements des 4 futures en bp de leur CTD ; w_k += δ_k × DV01 titre / DV01 future k.
 """
 from __future__ import annotations
 
@@ -51,12 +50,6 @@ def _daily(past: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     return days, agg
 
 
-def _smooth(a: np.ndarray) -> np.ndarray:
-    """Classe + ½ de chacune des deux classes voisines (en maturité)."""
-    p = np.pad(a, [(1, 1)] + [(0, 0)] * (a.ndim - 1))
-    return p[1:-1] + 0.5 * (p[:-2] + p[2:])
-
-
 def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
     w = H.weights(ev, "B3").copy()
     days, agg = _daily(hist)
@@ -66,8 +59,8 @@ def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
         dn = np.datetime64(d, "us")
         m = (days < dn) & (days >= np.datetime64(d - WINDOW, "us"))
         kd = np.where(m, 0.5 ** ((dn - days) / np.timedelta64(1, "D") / HALF_LIFE), 0.0)
-        S = _smooth(np.tensordot(kd, agg, axes=1))          # classes × colonnes, pondéré
-        n = _smooth(np.tensordot(m.astype(float), agg[:, :, 0], axes=1))
+        S = np.tensordot(kd, agg, axes=1)          # classes × colonnes, pondéré
+        n = np.tensordot(m.astype(float), agg[:, :, 0], axes=1)
         rows = np.flatnonzero((ev["date"] == d).to_numpy())
         for b in np.unique(eb[rows]):
             if n[b] < 250:
