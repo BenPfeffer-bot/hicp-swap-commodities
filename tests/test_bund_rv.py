@@ -259,7 +259,7 @@ def test_hedge_is_the_dv01_and_maturity_neutral_barbell_of_the_two_quoted_neighb
     assert h["gross_bp"] == pytest.approx(-1 * (s_e - s_a))
     assert h["carry_bp"] == pytest.approx(1 * (3.0 - wS * 1.0 - wL * 2.0) * 2 / 63)  # 2 cotations tenues (m, e)
     q = p[p["date"] == a].set_index("isin")
-    bpc = {k: 1 / (clean_at_yield(q.loc[k, "coupon"], q.loc[k, "maturity"], a, q.loc[k, "yield"] - 0.005)
+    bpc = {k: 0.01 / (clean_at_yield(q.loc[k, "coupon"], q.loc[k, "maturity"], a, q.loc[k, "yield"] - 0.005)
                    - clean_at_yield(q.loc[k, "coupon"], q.loc[k, "maturity"], a, q.loc[k, "yield"] + 0.005))
            for k in "ISL"}  # bp de rendement par centime de prix
     w = {"I": 1.0, "S": wS, "L": wL}
@@ -277,8 +277,8 @@ def test_hedge_with_one_neighbour_uses_it_alone_and_a_leg_never_requoted_drops_t
     bt = pd.DataFrame({"kind": "bond", "series": ["S", "X", "L"], "signal": a, "entry": a, "exit": [e, e2, e],
                        "side": [1.0, 1.0, -1.0], "pnl_bp": 0.0})
     h = R.hedge(bt, p).set_index("series")
-    # S : X (1,5 an) sous lui, L au-dessus ; X : rien sous lui, L seul ; L : rien au-dessus, S seul
-    assert h.loc["X", ["L", "w_L", "w_S", "one_leg"]].tolist() == ["L", 1.0, 0.0, True]
+    # S : X (1,5 an) sous lui, L au-dessus ; X : rien sous lui, S seul au-dessus ; L : rien au-dessus, S seul
+    assert h.loc["X", ["L", "w_L", "w_S", "one_leg"]].tolist() == ["S", 1.0, 0.0, True]
     assert h.loc["X", "gross_bp"] == pytest.approx(np.nan, nan_ok=True)  # X jamais recoté après a : écarté
     assert h.loc["L", ["S", "w_S", "one_leg"]].tolist() == ["S", 1.0, True]
     assert h.loc["L", "gross_bp"] == pytest.approx(-1 * 100 * ((2.86 - 2.21) - (2.80 - 2.20)))
@@ -300,7 +300,7 @@ def synthetic_hedged(seed=0):
     """Une tranche qui paie, une qui perd même au coût bas, trois de bruit ; 2 trades par mois sur 48 mois."""
     rng = np.random.default_rng(seed)
     months = pd.date_range("2022-01-03", periods=48, freq="MS") + pd.Timedelta(days=2)
-    level = {"1-2y": 20.0, "2-5y": -20.0, "5-10y": 0.0, "10-15y": 0.0, "15y+": 0.0}
+    level = {"1-2y": 20.0, "2-5y": -20.0, "5-10y": 1.0, "10-15y": 1.0, "15y+": 1.0}  # bruit : entre coût bas et haut
     rows = []
     for b, mu in level.items():
         for d in months:
