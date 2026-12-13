@@ -46,7 +46,7 @@ FOLDS = range(2016, 2023)
 NO_SCHATZ = range(2016, 2020)   # survivance : pas de titre de 1 à 3,5 ans dans BBSSY avant 2019
 EVENTS = B.ROOT / "data" / "processed" / "rfq_hedge_events.parquet"
 FROZEN = ["src/rfq_hedge.py", "tests/test_rfq_hedge.py", "src/bund_rv.py", "src/bund_futures.py", "src/breakeven.py"]
-BAR = None        # meilleure baseline sur les plis de développement, fixée au commit de gel
+BAR = "B3"        # meilleure baseline sur les plis de développement (0,5060 bp), fixée au commit de gel
 FREEZE_MSG, CLOSE_MSG = "chore(rfq-hedge): freeze", "chore(rfq-hedge): close loop"
 EXANTE = ["date", "isin", "coupon", "maturity", "years", "bucket", "dv01_p",
           *[f"{x}_{k}" for x in ("fdv01", "ctd_years", "beta", "w_B1", "w_B2", "w_B3") for k in K]]
