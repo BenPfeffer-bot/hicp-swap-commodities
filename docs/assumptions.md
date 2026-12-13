@@ -153,3 +153,38 @@ Commande : `python -m src.bund_rv backtest --costs`. Même règle, mêmes trades
 - Contexte, non utilisé dans les chiffres : Bundesbank, Monthly Report octobre 2022, « Market conditions for Bunds in the context of monetary policy purchases and heightened uncertainty » (https://www.bundesbank.de/resource/blob/900054/ba4dfe548a3193d833d7ade4dc7434e3/mL/2022-10-marktverfassung-bundeswertpapieren-data.pdf) : la fourchette relative s'élargit d'environ 5 bp (annonce PSPP) et 7,5 bp (annonce PEPP) le jour de l'annonce.
 - Non compté : la couverture. La règle porte sur l'écart à la courbe ; un vrai trade couvre la duration (future ou titres voisins), dont le coût s'ajoute. Ni carry, ni repo spécial, ni taille : des fourchettes à l'écran, pas pour une taille de bloc.
 - Résultat (BBSSY au 2026-12-11, 3530 trades) : gain brut moyen 0,34 bp (5-10 ans) à 1,54 bp (1-2 ans). Cas bas : net positif partout, de +0,08 bp (5-10 ans, point mort 2,4 centimes, à peine au-dessus de la médiane 10 ans mesurée) à +1,18 bp (1-2 ans). Cas haut : net négatif partout (−1,8 à −4,6 bp). Points morts : 2,2 / 1,9 / 2,4 / 7,7 / 14,3 centimes.
+
+### Backtest couvert (protocole H1)
+Écrit et commité le 2026-12-13, avant tout chiffre couvert (registre des essais : `docs/specs-tried.md`, lignes H1 et F1). Commande : `python -m src.bund_rv backtest --hedged`. Le signal ne change pas (|z| > 2 sur 60 cotations, exécution à la cotation suivante, sortie au changement de signe de z ou après 20 cotations) ; seule la mesure du gain change.
+
+**Issue la plus probable, écrite avant le calcul : « non démontré » ou « ne paie pas ».** Le gain brut non couvert (R4) est de 0,3 à 1,5 bp par trade ; la couverture ajoute deux jambes de coût et le bruit des voisins.
+
+Couverture :
+- Jour d'entrée a : S = titre à la maturité résiduelle la plus proche strictement sous celle de la cible i, L = la plus proche strictement au-dessus, tous deux avec une cotation valide en a, cible exclue. Valide = cotation retenue par le contrôle prix/rendement (`yield` non NaN) ; les titres à moins d'un an ne sont pas dans le panneau. Un jumeau de même échéance (titre vert) n'est ni sous ni au-dessus : jamais retenu.
+- Poids en unités de DV01, fixes jusqu'à la sortie : w_L = (T_i − T_S)/(T_L − T_S), w_S = 1 − w_L, T = `years` en a. Sans S : L seul, w_L = 1. Sans L (cible la plus longue, choix pris par symétrie) : S seul, w_S = 1. Ces trades sont marqués `couv_1_jambe` ; leur part est publiée par tranche.
+- Spread s = y_i − w_S·y_S − w_L·y_L sur les rendements cotés (bp). Gain couvert, en bp par unité de DV01 de la cible : side × (s_e − s_a), même signe que `pnl_bp` (side = −signe(z)). Une jambe sans cotation valide en e prend sa cotation valide suivante ; une jambe qui n'en a plus (sortie du panneau à moins d'un an, ou fin des données) fait écarter le trade, et le nombre de trades écartés est publié par tranche.
+- Coût : un bid-offer complet par jambe et par aller-retour, Σ sur i, S, L de |w| × centimes(tranche de la jambe) × bp_par_centime(jambe), w_i = 1, bp_par_centime = 0,01 / DV01 de la jambe en a ; tables `COST_CENTS` bas et haut inchangées (« Backtest après coûts »). Net bas et net haut.
+- Carry au taux GC, colonne secondaire hors décision : −side × (carry_i − w_S·carry_S − w_L·carry_L) × cotations tenues / 63, carry 3 mois du panneau en a, cotations tenues = cotations valides de la cible de a (exclue) à e (incluse).
+
+Échantillons :
+- Confirmatoire : entrées (date a) du 2021-07-01 au 2026-11-30 (panneau complet à partir du 2021-06-10).
+- Entrées antérieures : même table publiée à part, étiquette « exploratoire, univers de survivants ». Entrées du 2026-12-01 au 2026-12-12 : dans aucune des deux.
+- La tranche (1-2, 2-5, 5-10, 10-15, 15 ans et plus) est celle de la cible en a. Le 1-2 ans n'a aucun statut à part dans l'historique : une tranche parmi cinq sous Holm ; « la meilleure » est exploratoire.
+
+Test (trades non indépendants, jamais de t naïf par trade) :
+- Par tranche, série mensuelle = moyenne du gain net par trade de chaque mois d'entrée ; un mois sans trade est absent (retards comptés en positions de la série, pas en mois calendaires).
+- Test t unilatéral sur la moyenne de cette série, variance de Newey-West à 2 retards (noyau de Bartlett, `src.ml.nw_variance`), p de Student à n − 1 degrés de liberté.
+- Deux familles de conclusions, Holm à 5 % sur les 5 tranches dans chacune : « paie » (H1 : moyenne nette du coût haut > 0) et « ne paie pas » (H1 : moyenne nette du coût bas < 0).
+- Conclusion par tranche : « paie » si moyenne nette haut > 0 avec p Holm < 0,05 ; « ne paie pas » si moyenne nette bas < 0 avec p Holm < 0,05 ; sinon « non démontré, dépend du coût réel ». Le screen paie seulement si au moins une tranche paie.
+- Point mort couvert en centimes par jambe (même nombre de centimes sur chaque jambe) : c tel que la moyenne mensuelle de (brut − c × Σ|w|·bp_par_centime) soit nulle, soit c = moyenne(brut mensuel) / moyenne(Σ|w|·bp_par_centime mensuel) ; intervalle à 95 % par la méthode delta, variance Newey-West à 2 retards du résidu mensuel, quantile de Student à n − 1 degrés de liberté.
+- Les moyennes publiées sont celles de la série mensuelle (ce qui est testé), pas la moyenne par trade.
+
+Diagnostics hors décision : mêmes tables avec entrée retardée de 1 puis 2 cotations (signal en t, entrée à la 2e ou 3e cotation valide suivante, sortie selon la même règle comptée depuis l'entrée retardée) ; gain couvert, net bas et net haut par année d'entrée sur tout l'historique.
+
+Suivi en avant (F1), seul test qui peut confirmer :
+- Entrées à partir du 2026-12-13 (date du commit du protocole) sur les nouvelles cotations BBSSY ; un trade ouvert avant cette date n'en fait pas partie.
+- Test primaire unique : 1-2 ans couvert, net du coût bas, t unilatéral à 5 % (Newey-West 2 retards sur la série mensuelle, sans Holm).
+- Durée n_mois = (2,49 × σ_m / μ)² mois (puissance 80 % à 5 % unilatéral), μ et σ_m = moyenne et écart-type de la série mensuelle du 1-2 ans couvert net bas sur l'échantillon confirmatoire, fixée par commit avant le premier trade suivi. Si μ ≤ 0, aucune durée n'a de puissance : le suivi est sans objet.
+- Lancer : `python -m src.bund_rv fetch && python -m src.bund_rv build && python -m src.bund_rv backtest --hedged --track`. Rien n'est planifié ; la décision se lit seulement quand n_mois mois se sont écoulés.
+
+Hors de portée (rien de tout cela n'est mesuré) : prix exécutables (BBSSY = cours de bourse quotidiens), vrai bid-offer des titres hors référence, repo spécial (le carry est au taux GC), couverture par futures, taille et impact de marché, partie courte avant 2020 et univers complet avant mi-2021 (biais de survie de l'API).
