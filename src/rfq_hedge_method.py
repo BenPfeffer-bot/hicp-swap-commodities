@@ -7,7 +7,7 @@ hedge(ev, hist) -> tableau (len(ev), 4) : nominal de FGBS, FGBM, FGBL, FGBX vend
   end1 < t0, ou end1 < 1er janvier de l'année de t0 pour un ajustement par pli ; l'évaluateur le vérifie.
 Interdits : paramètre propre à un titre ou à une date, indicatrice de calendrier, statistique sur tout le développement.
 
-Méthode : B3 (durées partielles) × (λ + λ'·années au-delà de la borne basse) par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
+Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
 la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 3 mois.
 Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = RIDGE × moyenne de la diagonale de ZᵀKZ) sur les
 mouvements des 4 futures en bp de leur CTD et sur ces mouvements × (années − borne basse de la classe) ;
@@ -43,15 +43,14 @@ def _u(df: pd.DataFrame) -> np.ndarray:
 
 
 def _daily(past: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    """Par (end1, classe) : n, Σx², Σxy, Σx²o, Σx²o², Σxyo, Σzx (8), Σzxo (8), Σzy (8), Σzzᵀ (64), o = écart ; x = P&L de la couverture B3, y = P&L du titre (bp
+    """Par (end1, classe) : n, Σx², Σxy, Σzx (8), Σzy (8), Σzzᵀ (64) ; x = P&L de la couverture B3, y = P&L du titre (bp
     de DV01), z = mouvements des futures en bp de leur CTD, puis les mêmes × années au-delà de la borne de la classe."""
     w = H.weights(past, "B3")
     dv = past["dv01"].to_numpy()
     y = (past["dprice1"] - past["fund1"]).to_numpy() / dv
     x = np.where(w == 0, 0.0, w * past[[f"dF1_{k}" for k in K]].to_numpy()).sum(axis=1) / dv
-    z, o = _u(past), _off(past)
-    cols = np.column_stack([np.ones(len(x)), x * x, x * y, x * x * o, x * x * o * o, x * y * o, z * x[:, None],
-                            z * (x * o)[:, None], z * y[:, None],
+    z = _u(past)
+    cols = np.column_stack([np.ones(len(x)), x * x, x * y, z * x[:, None], z * y[:, None],
                             (z[:, :, None] * z[:, None, :]).reshape(len(x), -1)])
     days, di = np.unique(past["end1"].to_numpy(), return_inverse=True)
     agg = np.zeros((len(days), len(BINS) + 1, cols.shape[1]))
@@ -75,11 +74,10 @@ def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
             if n[b] < MIN_N:
                 continue
             s = S[b]
-            lam = np.linalg.solve([[s[1], s[3]], [s[3], s[4]]], [s[2], s[5]])  # λ + λ'·écart
-            zx, zxo, zy = s[6:6 + nk], s[6 + nk:6 + 2 * nk], s[6 + 2 * nk:6 + 3 * nk]
-            zkz = s[6 + 3 * nk:].reshape(nk, nk)
-            delta = np.linalg.solve(zkz + RIDGE * np.trace(zkz) / nk * np.eye(nk), zy - lam[0] * zx - lam[1] * zxo)
+            lam = s[2] / s[1]
+            zkz = s[3 + 2 * nk:].reshape(nk, nk)
+            delta = np.linalg.solve(zkz + RIDGE * np.trace(zkz) / nk * np.eye(nk), s[3 + nk:3 + 2 * nk] - lam * s[3:3 + nk])
             r = rows[eb[rows] == b]
             add = (delta[None, :4] + delta[None, 4:] * off[r, None]) * ev["dv01_p"].to_numpy()[r, None] / fd[r]
-            w[r] = (lam[0] + lam[1] * off[r, None]) * w[r] + np.where(np.isfinite(fd[r]), add, 0.0)
+            w[r] = lam * w[r] + np.where(np.isfinite(fd[r]), add, 0.0)
     return w
