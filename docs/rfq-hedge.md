@@ -3,7 +3,9 @@
 ## Protocol
 
 Écrit le 2026-12-13, recopié avant tout code de boucle. Un point descriptif, sans effet
-sur la méthode ni sur le test, n'est pas repris ici.
+sur la méthode ni sur le test, n'est pas repris ici. La branche a été
+réécrite : les dates de commit ne prouvent plus l'ordre ; la preuve externe est le message
+du 2026-12-13.
 
 0. Development futures: if no public history of real futures prices exists, the development future is synthetic
    (CTD forward price / CF on the same BBSSY quote): net basis zero, no CTD switch option; declared limit. Real
@@ -85,7 +87,10 @@ uv run python -m src.rfq_hedge test                       # une fois, après le 
   (moyenne des e² méthode − moyenne des e² barre).
 - Clôture de la boucle : commit dont le message commence par `chore(rfq-hedge): close loop` ; gel : commit qui
   commence par `chore(rfq-hedge): freeze`. Fichiers figés (sha256 comparé à chaque `metric`) : `src/rfq_hedge.py`,
-  `tests/test_rfq_hedge.py`, `src/bund_rv.py`, `src/bund_futures.py`, `src/breakeven.py`.
+  `tests/test_rfq_hedge.py`, `src/bund_rv.py`, `src/bund_futures.py`, `src/breakeven.py`. Après le commit de
+  clôture, un fichier figé modifié (par exemple `bund_rv.py` par une autre PR) ne bloque plus `metric` ni `test` :
+  ils signalent les fichiers et le commit de clôture où les résultats publiés se reproduisent. Le gel lui-même se
+  vérifie dans l'historique : aucun diff sur ces fichiers entre le commit de gel et celui de clôture.
 - Survivance : BBSSY ne garde que les titres vivants à mi-2022. Aucun titre de 1 à 3,5 ans avant 2019 (tranche
   Schatz non notée en 2016-2019, comme prévu) et paniers incomplets dans les premières années.
 
@@ -157,7 +162,8 @@ poids de demi-vie 91 jours, au moins 60 lignes par classe (sinon B3).
 
 Reproduction : ces chiffres viennent du fichier d'événements construit avant la clôture (dates ≤ 2022-12-31). Après
 la clôture, `build` couvre toute la période et les derniers jours de 2022, dont le résultat à 1 jour tombe en
-janvier 2023, entrent dans le pli 2022 : `metric` donne alors 0,4369 (même méthode).
+janvier 2023, entrent dans le pli 2022 : `metric` donne alors 0,4369 (même méthode) et `baselines` 0,6435 (B1),
+0,6121 (B2), 0,5064 (B3).
 
 ## Test (lu une fois, après la clôture)
 

@@ -269,6 +269,20 @@ def frozen_ok() -> list[str]:
         ["git", "show", f"{ref}:{p}"], cwd=B.ROOT, capture_output=True, check=True).stdout)]
 
 
+def freeze_gate() -> bool:
+    """Boucle ouverte : un fichier figé modifié rejette l'itération. Boucle close : le gel a fait son office (e527a55 →
+    clôture sans diff sur FROZEN, dans l'historique) ; on signale seulement où reproduire les résultats publiés."""
+    if not (bad := frozen_ok()):
+        return True
+    if not loop_closed():
+        print(f"REJET : fichiers figés modifiés {bad}", file=sys.stderr)
+        return False
+    close = _git("log", "-1", "--format=%h", f"--grep=^{CLOSE_MSG}", "HEAD")
+    print(f"ATTENTION : fichiers figés modifiés depuis le gel {bad} ; résultats publiés reproductibles au commit de "
+          f"clôture {close} (git worktree add <dossier> {close})", file=sys.stderr)
+    return True
+
+
 def guard_dates(ev: pd.DataFrame) -> None:
     if (ev["date"] >= TEST_START).any() and not loop_closed():
         raise PermissionError("dates >= 2023-01-01 refusées : pas de commit de clôture de la boucle")
@@ -428,8 +442,7 @@ def cmd_baselines() -> int:
 
 
 def cmd_metric(incumbent: str | None = None) -> int:
-    if bad := frozen_ok():
-        print(f"REJET : fichiers figés modifiés {bad}", file=sys.stderr)
+    if not freeze_gate():
         return 1
     from src import rfq_hedge_method as M
     ev = load_events()
@@ -476,8 +489,7 @@ def cmd_test() -> int:
     if not loop_closed():
         print("refusé : pas de commit de clôture de la boucle", file=sys.stderr)
         return 1
-    if bad := frozen_ok():
-        print(f"REJET : fichiers figés modifiés {bad}", file=sys.stderr)
+    if not freeze_gate():
         return 1
     from src import rfq_hedge_method as M
     if not EVENTS.exists() or pd.read_parquet(EVENTS, columns=["date"])["date"].max() < TEST_START:

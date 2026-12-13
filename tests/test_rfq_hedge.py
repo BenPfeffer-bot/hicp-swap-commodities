@@ -103,6 +103,17 @@ def test_test_dates_refused_before_loop_closes(monkeypatch):
     assert H.cutoff() == pd.Timestamp("2022-12-31")
 
 
+def test_freeze_blocks_while_loop_open_and_only_warns_after_closure(monkeypatch, capsys):
+    monkeypatch.setattr(H, "frozen_ok", lambda: ["src/bund_rv.py"])
+    monkeypatch.setattr(H, "loop_closed", lambda: False)
+    assert not H.freeze_gate() and "REJET" in capsys.readouterr().err
+    monkeypatch.setattr(H, "loop_closed", lambda: True)
+    monkeypatch.setattr(H, "_git", lambda *a: "53ceb39")
+    assert H.freeze_gate() and "53ceb39" in capsys.readouterr().err
+    monkeypatch.setattr(H, "frozen_ok", lambda: [])
+    assert H.freeze_gate()
+
+
 def test_keep_rule_needs_one_percent_and_five_folds():
     inc = {y: {"h1": 1.0} for y in range(7)}
     assert H.decide(inc, {y: {"h1": 0.98} for y in range(7)})[0] == "keep"
