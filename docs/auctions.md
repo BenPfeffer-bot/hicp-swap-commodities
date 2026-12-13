@@ -55,7 +55,7 @@ titre et mesure.
 ## Étude : concession d'adjudication sur la courbe Bund
 
 Protocole fixé avant tout résultat, commité seul (f3f98ac) avant le code de l'étude (c68ab73). Git ne prouve pas
-l'heure du run : les commits ont été rebasés puis poussés ensemble à l'ouverture de la PR. Un seul
+l'heure du run (commits rebasés puis poussés ensemble) ; la trace externe est la tâche task_2b1356936a2f. Un seul
 lancement ; résultats **exploratoires**. Toute variante ultérieure (fenêtres, seuils, échantillon) est étiquetée
 comme telle et ne remplace pas ce run.
 
