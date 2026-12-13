@@ -155,6 +155,10 @@ Méthode finale (itération 20) : B3 × λ par classe de maturité restante (1 a
 mouvements × années au-delà de la borne de la classe. Estimation chaque jour sur les 24 mois précédents (end1 < t0),
 poids de demi-vie 91 jours, au moins 60 lignes par classe (sinon B3).
 
+Reproduction : ces chiffres viennent du fichier d'événements construit avant la clôture (dates ≤ 2022-12-31). Après
+la clôture, `build` couvre toute la période et les derniers jours de 2022, dont le résultat à 1 jour tombe en
+janvier 2023, entrent dans le pli 2022 : `metric` donne alors 0,4369 (même méthode).
+
 ## Test (lu une fois, après la clôture)
 
 `uv run python -m src.rfq_hedge test`, 2023-01-02 → 2026-11-27, 60 847 événements, méthode = dernière version gardée
