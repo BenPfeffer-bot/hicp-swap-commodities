@@ -9,7 +9,8 @@ Formes :
   carry_bp, roll_bp (gain en bp de rendement d'un titre détenu 3 mois, financé au taux zéro 3 mois, courbe inchangée)
 - trades `trades(sv)` : date, trade, value_bp (sur taux zéro), z, carry_bp, roll_bp (pour la position gagnante si value monte)
 Sources, choix de courbe et limites : `docs/assumptions.md`, section « Valeur relative Bund ».
-Usage : python -m src.bund_rv {fetch|build|screen|backtest [--costs]}   (après `python -m src.breakeven fetch`)
+Usage : python -m src.bund_rv {fetch|build|screen|backtest [--costs | --hedged [--track]]}
+        (après `python -m src.breakeven fetch`)
 """
 from __future__ import annotations
 
@@ -181,17 +182,18 @@ def trades(sv: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- backtest
-def backtest(x: pd.Series, z: pd.Series) -> list[tuple]:
+def backtest(x: pd.Series, z: pd.Series, delay: int = 0) -> list[tuple]:
     """Règle : |z| > Z_IN à la clôture t -> position −signe(z) sur x à l'observation suivante ; sortie à l'observation qui
     suit le premier changement de signe de z (ou z NaN), ou N_MAX observations après l'entrée. Trade encore ouvert en fin
-    d'échantillon : écarté. Retour : (signal, entrée, sortie, sens, gain en bp de x)."""
+    d'échantillon : écarté. delay (diagnostic) : entrée retardée d'autant d'observations, sortie comptée depuis elle.
+    Retour : (signal, entrée, sortie, sens, gain en bp de x)."""
     xv, zv, d = x.to_numpy(dtype=float), z.to_numpy(dtype=float), x.index
     out, i, n = [], 0, len(xv)
     while i < n - 1:
         if not abs(zv[i]) > Z_IN:
             i += 1
             continue
-        side, a = -np.sign(zv[i]), i + 1
+        side, a = -np.sign(zv[i]), i + 1 + delay
         e = a + N_MAX
         for j in range(a, min(a + N_MAX, n)):
             if np.sign(zv[j]) != np.sign(zv[i]):
@@ -204,12 +206,12 @@ def backtest(x: pd.Series, z: pd.Series) -> list[tuple]:
     return out
 
 
-def run_backtest(panel: pd.DataFrame, tr: pd.DataFrame) -> pd.DataFrame:
+def run_backtest(panel: pd.DataFrame, tr: pd.DataFrame, delay: int = 0) -> pd.DataFrame:
     rows = []
     for kind, df, key, x in (("bond", panel, "isin", "resid_bp"), ("trade", tr, "trade", "value_bp")):
         for k, g in df.groupby(key):
             g = g.dropna(subset=[x, "z"]).set_index("date")  # cotation rejetée : jour sans cotation, le trade continue
-            rows += [(kind, k, *t) for t in backtest(g[x], g["z"])]
+            rows += [(kind, k, *t) for t in backtest(g[x], g["z"], delay)]
     return pd.DataFrame(rows, columns=["kind", "series", "signal", "entry", "exit", "side", "pnl_bp"])
 
 
@@ -256,6 +258,103 @@ def cost_table(bt: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
     out["be_cents"] = p.sum() / g["bp_per_cent"].sum()
     return out
 
+
+# Protocole H1 (docs/assumptions.md, « Backtest couvert ») : fixé avant tout chiffre couvert.
+CONFIRM = (pd.Timestamp("2021-07-01"), pd.Timestamp("2026-11-30"))  # entrées de l'échantillon confirmatoire
+TRACK_START = pd.Timestamp("2026-12-13")  # suivi en avant F1 : entrées à partir du commit du protocole
+N_MOIS = np.nan  # durée du suivi F1 (mois), fixée après H1 : μ ≤ 0 (−0,07 bp/mois), aucune durée n'a de puissance
+BUCKETS = [0, 2, 5, 10, 15, np.inf]
+
+
+def hedge(bt: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
+    """Trades sur titres couverts en a par S (plus proche maturité strictement sous la cible) et L (strictement
+    au-dessus), cotés en a, poids DV01 w_L = (T_i − T_S)/(T_L − T_S), w_S = 1 − w_L ; une jambe seule si l'autre
+    manque (one_leg). gross_bp = side × Δ(y_i − w_S·y_S − w_L·y_L), chaque jambe prise à sa 1re cotation valide ≥ sortie
+    (NaN si aucune : trade écarté). cpc_bp = Σ|w|·bp par centime ; cost_{low,high}_bp ; carry_bp financé au zéro
+    Bund 3 mois (proxy GC) ; unhedged_bp = pnl_bp du trade non couvert."""
+    p = panel.dropna(subset=["yield"])
+    day = {d: g.set_index("isin") for d, g in p.groupby("date")}
+    ys = {k: g.set_index("date")["yield"].sort_index() for k, g in p.groupby("isin")}
+    rows = []
+    for r in bt[bt["kind"] == "bond"].itertuples():
+        q = day[r.entry]
+        T, ti = q["years"].drop(r.series), q.loc[r.series, "years"]
+        S = T[T < ti].idxmax() if (T < ti).any() else None
+        L = T[T > ti].idxmin() if (T > ti).any() else None
+        wL = (ti - T[S]) / (T[L] - T[S]) if S and L else float(L is not None)
+        k = pd.Series({r.series: 1.0, S: wL - 1, L: -wL}).drop([None], errors="ignore")
+        k = k[k != 0]
+        legs = q.loc[k.index]
+        y_out = [ys[j].iloc[ys[j].index.searchsorted(r.exit)] if ys[j].index[-1] >= r.exit else np.nan for j in k.index]
+        gross = 100 * r.side * (k.to_numpy() @ (np.array(y_out) - legs["yield"].to_numpy())) if len(k) > 1 else np.nan
+        wbpc = k.abs().to_numpy() * [0.01 / _dv01(*x, legs.loc[j, "yield"]) for j, x in
+                                     zip(k.index, zip(legs["coupon"], legs["maturity"], [r.entry] * len(k)))]
+        cents = COST_CENTS.loc[pd.cut(legs["years"], BUCKETS, labels=COST_CENTS.index)].to_numpy()
+        held = ((ys[r.series].index > r.entry) & (ys[r.series].index <= r.exit)).sum()
+        rows.append((r.series, r.entry, r.exit, r.side, ti, S, L, 1 - wL if S else 0.0, wL, len(k) < 3, gross,
+                     wbpc.sum(), *(wbpc @ cents), -r.side * (k.to_numpy() @ legs["carry_bp"].to_numpy()) * held / 63,
+                     r.pnl_bp))
+    h = pd.DataFrame(rows, columns=["series", "entry", "exit", "side", "years", "S", "L", "w_S", "w_L", "one_leg",
+                                    "gross_bp", "cpc_bp", *[f"cost_{c}_bp" for c in COST_CENTS], "carry_bp",
+                                    "unhedged_bp"])
+    h.insert(5, "bucket", pd.cut(h["years"], BUCKETS, labels=COST_CENTS.index).astype(str))
+    return h
+
+
+
+def nw_variance(x: np.ndarray, lags: int) -> float:
+    """Variance de long terme Newey-West (Bartlett), même formule que `src.ml.nw_variance` (module ML gelé)."""
+    x = x - x.mean()
+    v = x @ x / len(x)
+    for k in range(1, lags + 1):
+        v += 2 * (1 - k / (lags + 1)) * (x[k:] @ x[:-k]) / len(x)
+    return float(v)
+
+
+def nw_test(x) -> tuple[float, float, float, float]:
+    """Moyenne, écart-type Newey-West (Bartlett, 2 retards), t, p unilatéral (H1 : moyenne > 0, Student n − 1)."""
+    from scipy import stats
+
+    x = np.asarray(x, dtype=float)
+    se = np.sqrt(nw_variance(x, 2) / len(x))
+    return x.mean(), se, x.mean() / se, stats.t.sf(x.mean() / se, len(x) - 1)
+
+
+def hedged_table(h: pd.DataFrame) -> pd.DataFrame:
+    """Par tranche : série mensuelle = gain moyen par trade de chaque mois d'entrée (mois sans trade absent) ; moyennes
+    de cette série, p unilatéraux Newey-West et Holm sur les tranches pour « paie » (net haut > 0) et « ne paie pas »
+    (net bas < 0), verdict, point mort en centimes par jambe et IC 95 % (méthode delta), part couv_1_jambe."""
+    from scipy import stats
+    from statsmodels.stats.multitest import multipletests
+
+    rows = {}
+    for b, g in h.dropna(subset=["gross_bp"]).groupby("bucket"):
+        m = g.assign(**{f"net_{c}_bp": g["gross_bp"] - g[f"cost_{c}_bp"] for c in COST_CENTS}).groupby(
+            g["entry"].dt.to_period("M"))[["gross_bp", "net_low_bp", "net_high_bp", "carry_bp", "cpc_bp"]].mean()
+        n, be = len(m), m["gross_bp"].mean() / m["cpc_bp"].mean()
+        half = stats.t.ppf(0.975, n - 1) * np.sqrt(nw_variance((m["gross_bp"] - be * m["cpc_bp"]).to_numpy(), 2) / n)
+        half /= m["cpc_bp"].mean()
+        rows[b] = {"trades": len(g), "months": n, **m.drop(columns="cpc_bp").mean(),
+                   "p_pays": nw_test(m["net_high_bp"])[3], "p_loses": nw_test(-m["net_low_bp"])[3],
+                   "be_cents": be, "be_lo": be - half, "be_hi": be + half, "one_leg": g["one_leg"].mean()}
+    t = pd.DataFrame.from_dict(rows, orient="index").reindex([b for b in COST_CENTS.index if b in rows])
+    for f in ("pays", "loses"):
+        t[f"p_{f}_holm"] = multipletests(t[f"p_{f}"].astype(float), method="holm")[1]
+    t["verdict"] = np.where((t["net_high_bp"] > 0) & (t["p_pays_holm"] < 0.05), "paie",
+                            np.where((t["net_low_bp"] < 0) & (t["p_loses_holm"] < 0.05), "ne paie pas", "non démontré"))
+    t["dropped"] = h.groupby("bucket")["gross_bp"].apply(lambda s: s.isna().sum()).reindex(t.index).fillna(0)
+    return t
+
+
+def monthly_net_low(h: pd.DataFrame, bucket: str = "1-2y") -> pd.Series:
+    """Série du test F1 : gain couvert net du coût bas, moyenne par mois d'entrée, une tranche."""
+    g = h[h["bucket"] == bucket].dropna(subset=["gross_bp"])
+    return (g["gross_bp"] - g["cost_low_bp"]).groupby(g["entry"].dt.to_period("M")).mean()
+
+
+def n_months(x: pd.Series) -> float:
+    """Durée du suivi F1 : (2,49 σ / μ)², puissance 80 % d'un t unilatéral à 5 % ; NaN si μ ≤ 0 (aucune puissance)."""
+    return (2.49 * x.std() / x.mean()) ** 2 if x.mean() > 0 else np.nan
 
 # ---------------------------------------------------------------- commandes
 def snapshot_obs(panel: pd.DataFrame, tr: pd.DataFrame) -> pd.DataFrame:
@@ -340,14 +439,69 @@ def cmd_backtest(costs: bool = False) -> int:
     return 0
 
 
+def cmd_hedged(track: bool = False) -> int:
+    if (loaded := _load()) is None:
+        return 1
+    panel, tr = loaded
+    h = hedge(run_backtest(panel, tr), panel)
+    fmt = dict(float_format=lambda v: f"{v:.3f}")
+    if track:
+        x = monthly_net_low(h[h["entry"] >= TRACK_START])
+        end = TRACK_START + pd.DateOffset(months=int(np.ceil(N_MOIS))) if N_MOIS > 0 else None
+        print(f"Suivi F1 (protocole H1) : 1-2 ans couvert, net du coût bas, entrées depuis {TRACK_START.date()}, "
+              f"cotations jusqu'au {panel['date'].max().date()} ; durée fixée : "
+              + (f"{N_MOIS:.0f} mois (fin {end.date()})." if end else "sans objet, μ ≤ 0 sur H1 (aucune puissance)."))
+        print(f"{len(x)} mois avec trade, moyenne {x.mean():.3f} bp" if len(x) else "aucun trade suivi")
+        if len(x) > 2:
+            mean, se, t, p = nw_test(x)
+            print(f"t = {t:.2f}, p unilatéral = {p:.4f}")
+        if end is None:
+            print("Décision : aucune, le suivi n'a pas de durée (le test ne peut pas confirmer).")
+        elif panel["date"].max() < end:
+            print("Décision : aucune avant la fin de la durée fixée.")
+        else:
+            print("Décision : " + ("confirmé" if len(x) > 2 and nw_test(x)[3] < 0.05 else "non confirmé"))
+        return 0
+    conf = h[h["entry"].between(*CONFIRM)]
+    print(f"Backtest couvert (protocole H1, docs/assumptions.md) : même règle (|z| > {Z_IN}, {W} obs., sortie au "
+          f"changement de signe ou après {N_MAX} obs.) ; barbell S/L neutre en DV01 et en maturité, coût par jambe ; "
+          "moyennes = moyenne de la série mensuelle (bp par unité de DV01 de la cible) ; p unilatéraux Newey-West 2 "
+          "retards, Holm sur les tranches ; be en centimes par jambe, IC 95 %.")
+    print(f"\nConfirmatoire, entrées {CONFIRM[0].date()} → {CONFIRM[1].date()}")
+    t = hedged_table(conf)
+    print(t.to_string(**fmt))
+    print("\nScreen : " + ("paie" if (t["verdict"] == "paie").any() else "ne paie pas sur l'historique (aucune tranche ne paie)"))
+    print(f"Suivi F1 : n_mois = (2,49 σ_m / μ)² = {n_months(monthly_net_low(conf)):.1f} "
+          "(1-2 ans couvert net bas, confirmatoire ; NaN si μ ≤ 0)")
+    ok = conf.dropna(subset=["gross_bp"])
+    print(f"Corrélation par trade, gain couvert / non couvert (confirmatoire) : "
+          f"{np.corrcoef(ok['gross_bp'], ok['unhedged_bp'])[0, 1]:.2f}")
+    print(f"\nExploratoire, univers de survivants : entrées avant {CONFIRM[0].date()}")
+    print(hedged_table(h[h["entry"] < CONFIRM[0]]).to_string(**fmt))
+    for delay in (1, 2):
+        d = hedge(run_backtest(panel, tr, delay), panel)
+        print(f"\nDiagnostic hors décision : entrée retardée de {delay} cotation(s), confirmatoire")
+        print(hedged_table(d[d["entry"].between(*CONFIRM)]).to_string(**fmt))
+    y = h.dropna(subset=["gross_bp"])
+    y = y.assign(net_low_bp=y["gross_bp"] - y["cost_low_bp"], net_high_bp=y["gross_bp"] - y["cost_high_bp"])
+    print("\nDiagnostic hors décision : par année d'entrée, toutes tranches, moyenne par trade (bp)")
+    g = y.groupby(y["entry"].dt.year)
+    print(pd.concat([g.size().rename("trades"), g[["gross_bp", "net_low_bp", "net_high_bp", "carry_bp"]].mean()],
+                    axis=1).to_string(**fmt))
+    return 0
+
+
 if __name__ == "__main__":
     cmds = {"fetch": cmd_fetch, "build": cmd_build, "screen": cmd_screen, "backtest": cmd_backtest}
-    if sys.argv[1:] not in [[c] for c in cmds] + [["backtest", "--costs"]]:
-        print(f"usage: python -m src.bund_rv {{{'|'.join(cmds)}}}   (backtest --costs : par maturité, après coûts)",
-              file=sys.stderr)
+    flags = {("backtest", "--costs"): lambda: cmd_backtest(costs=True), ("backtest", "--hedged"): cmd_hedged,
+             ("backtest", "--hedged", "--track"): lambda: cmd_hedged(track=True)}
+    run = cmds.get(sys.argv[1]) if len(sys.argv) == 2 else flags.get(tuple(sys.argv[1:]))
+    if run is None:
+        print(f"usage: python -m src.bund_rv {{{'|'.join(cmds)}}}   (backtest --costs : par maturité, après coûts ; "
+              "backtest --hedged [--track] : couvert, protocole H1 et suivi F1)", file=sys.stderr)
         sys.exit(2)
     try:
-        sys.exit(cmd_backtest(costs=True) if sys.argv[2:] else cmds[sys.argv[1]]())
+        sys.exit(run())
     except requests.RequestException as e:
         print(f"erreur réseau : {type(e).__name__}", file=sys.stderr)
         sys.exit(1)
