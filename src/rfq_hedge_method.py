@@ -10,7 +10,8 @@ Interdits : paramètre propre à un titre ou à une date, indicatrice de calendr
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
 la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 3 mois.
 Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = RIDGE × moyenne de la diagonale de ZᵀKZ) sur les
-mouvements des 4 futures en bp de leur CTD ; w_k += δ_k × DV01 titre / DV01 future k.
+mouvements des 4 futures en bp de leur CTD et sur ces mouvements × (années − borne basse de la classe) ;
+w_k += (δ_k + δ'_k × écart) × DV01 titre / DV01 future k.
 """
 from __future__ import annotations
 
@@ -31,13 +32,19 @@ def _bin(df: pd.DataFrame) -> np.ndarray:
     return np.digitize(df["years"].to_numpy(), BINS)
 
 
+def _off(df: pd.DataFrame) -> np.ndarray:
+    """Années au-delà de la borne basse de la classe."""
+    return df["years"].to_numpy() - np.asarray(BINS)[_bin(df) - 1]
+
+
 def _u(df: pd.DataFrame) -> np.ndarray:
-    return np.nan_to_num(df[[f"dF1_{k}" for k in K]].to_numpy() / df[[f"fdv01_{k}" for k in K]].to_numpy())
+    u = np.nan_to_num(df[[f"dF1_{k}" for k in K]].to_numpy() / df[[f"fdv01_{k}" for k in K]].to_numpy())
+    return np.hstack([u, u * _off(df)[:, None]])
 
 
 def _daily(past: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    """Par (end1, classe) : n, Σx², Σxy, Σzx (4), Σzy (4), Σzzᵀ (16) ; x = P&L de la couverture B3, y = P&L du titre (bp
-    de DV01), z = mouvements des futures en bp de leur CTD."""
+    """Par (end1, classe) : n, Σx², Σxy, Σzx (8), Σzy (8), Σzzᵀ (64) ; x = P&L de la couverture B3, y = P&L du titre (bp
+    de DV01), z = mouvements des futures en bp de leur CTD, puis les mêmes × années au-delà de la borne de la classe."""
     w = H.weights(past, "B3")
     dv = past["dv01"].to_numpy()
     y = (past["dprice1"] - past["fund1"]).to_numpy() / dv
@@ -54,7 +61,7 @@ def _daily(past: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
 def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
     w = H.weights(ev, "B3").copy()
     days, agg = _daily(hist)
-    eb, nk = _bin(ev), len(K)
+    eb, nk, off = _bin(ev), 2 * len(K), _off(ev)
     fd = ev[[f"fdv01_{k}" for k in K]].to_numpy()
     for d in ev["date"].unique():
         dn = np.datetime64(d, "us")
@@ -71,6 +78,6 @@ def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
             zkz = s[3 + 2 * nk:].reshape(nk, nk)
             delta = np.linalg.solve(zkz + RIDGE * np.trace(zkz) / nk * np.eye(nk), s[3 + nk:3 + 2 * nk] - lam * s[3:3 + nk])
             r = rows[eb[rows] == b]
-            add = delta[None, :] * ev["dv01_p"].to_numpy()[r, None] / fd[r]
+            add = (delta[None, :4] + delta[None, 4:] * off[r, None]) * ev["dv01_p"].to_numpy()[r, None] / fd[r]
             w[r] = lam * w[r] + np.where(np.isfinite(fd[r]), add, 0.0)
     return w
