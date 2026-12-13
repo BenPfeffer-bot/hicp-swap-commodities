@@ -35,6 +35,9 @@ titre et mesure.
 - Le Tesoro publie 5 adjudications sous deux fiches identiques (2018-2023) : le doublon identique est retiré, un
   doublon aux chiffres différents ferait échouer `check_frame`. Une fiche (2015-07-16) a un cover ratio publié (1,57)
   différent de demandé / alloué (1,52) : gardé tel que publié, signalé par `build`.
+- ES : `es_number` lit le dernier séparateur comme décimale. Dans le brut du 2026-12-13, aucun montant stocké n'a la
+  forme ambiguë « 1.500 » : les 66 valeurs à 3 chiffres après le séparateur sont des 2e tours (non stockés, point
+  décimal) ou des non-compétitifs à virgule décimale (« 0,002 »), lus correctement.
 - DE : une ligne OH de Bubill (2025-05-13) a un volume de −500 M€ : gardée telle que publiée (hors étude).
 
 ### available_at
@@ -50,7 +53,8 @@ titre et mesure.
 
 ## Étude : concession d'adjudication sur la courbe Bund
 
-Protocole fixé avant tout résultat (ce fichier est commité avant le premier lancement de `concession`). Un seul
+Protocole fixé avant tout résultat, commité seul (f3f98ac) avant le code de l'étude (c68ab73). Git ne prouve pas
+l'heure du run : les commits ont été rebasés puis poussés ensemble à l'ouverture de la PR. Un seul
 lancement ; résultats **exploratoires**. Toute variante ultérieure (fenêtres, seuils, échantillon) est étiquetée
 comme telle et ne remplace pas ce run.
 
@@ -93,7 +97,7 @@ après ? Le mouvement dépend-il de la qualité de l'adjudication ?
 
 ## Résultats du run du 2026-12-13 (exploratoire)
 
-Un seul lancement, sur le protocole ci-dessus (commité avant). `bund_rv` reconstruit le même jour (118 titres).
+Un seul lancement, sur le protocole ci-dessus (commité avant le code). `bund_rv` reconstruit le même jour (118 titres).
 
 | mesure | instrument | n | moyenne (bp) | t NW |
 |---|---|---|---|---|
@@ -106,8 +110,18 @@ Un seul lancement, sur le protocole ci-dessus (commité avant). `bund_rv` recons
 | redressement | schatz | 91 | −0,43 | −1,59 |
 | redressement | toutes | 659 | −0,16 | −2,74 |
 
-- Le signe va dans le sens attendu (dégradation avant, redressement après), mais l'ordre de grandeur est de 0,1 à
-  0,4 bp, sous le bid-offer bas de `bund_rv` (0,5 à 2 centimes) : rien de négociable à ce stade.
+- Le signe va dans le sens attendu (dégradation avant, redressement après), pour 0,1 à 0,4 bp : du même ordre que le
+  bid-offer bas converti en bp, très sous le haut. Rien de négociable à ce stade ; pour le Bund l'écart au coût bas
+  est mince (0,13 contre 0,17 bp).
+- Bid-offer en bp (ajout après le run, sur revue ; hors protocole) : `bund_rv.COST_CENTS` par tranche de maturité
+  résiduelle, × 0,01 / `_dv01` du titre à T au rendement moyen, médiane des événements mesurés :
+
+  | instrument | bas (bp) | haut (bp) |
+  |---|---|---|
+  | bund | 0,17 | 3,32 |
+  | bobl | 0,34 | 3,68 |
+  | schatz | 0,49 | 3,78 |
+  | toutes | 0,19 | 3,65 |
 - Régressions groupées : aucun régresseur n'a |t| > 2 (concession : `bid_offer` −0,03, `tail_bp` 0,28,
   `retained_share` 0,54 ; redressement : 0,10, −0,98 (t −1,84), 1,38).
 - Couverture : 755 adjudications du protocole depuis 2015, 582 avec concession et 659 avec redressement ; 35 % à 41 %
