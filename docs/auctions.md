@@ -110,5 +110,5 @@ Un seul lancement, sur le protocole ci-dessus (commité avant). `bund_rv` recons
   0,4 bp, sous le bid-offer bas de `bund_rv` (0,5 à 2 centimes) : rien de négociable à ce stade.
 - Régressions groupées : aucun régresseur n'a |t| > 2 (concession : `bid_offer` −0,03, `tail_bp` 0,28,
   `retained_share` 0,54 ; redressement : 0,10, −0,98 (t −1,84), 1,38).
-- Couverture : 754 adjudications du protocole depuis 2015, 582 avec concession et 659 avec redressement ; 35 % à 41 %
-  de couverture en 2015, plus de 90 % depuis 2023 (survivance BBSSY).
+- Couverture : 755 adjudications du protocole depuis 2015, 582 avec concession et 659 avec redressement ; 35 % à 41 %
+  de couverture en 2015, 89 % à 100 % depuis 2023 (survivance BBSSY).
