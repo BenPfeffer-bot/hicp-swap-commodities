@@ -155,7 +155,7 @@ Commande : `python -m src.bund_rv backtest --costs`. Même règle, mêmes trades
 - Résultat (BBSSY au 2026-12-11, 3530 trades) : gain brut moyen 0,34 bp (5-10 ans) à 1,54 bp (1-2 ans). Cas bas : net positif partout, de +0,08 bp (5-10 ans, point mort 2,4 centimes, à peine au-dessus de la médiane 10 ans mesurée) à +1,18 bp (1-2 ans). Cas haut : net négatif partout (−1,8 à −4,6 bp). Points morts : 2,2 / 1,9 / 2,4 / 7,7 / 14,3 centimes.
 
 ### Backtest couvert (protocole H1)
-Écrit et commité le 2026-12-13, avant tout chiffre couvert (registre des essais : `docs/specs-tried.md`, lignes H1 et F1). Commande : `python -m src.bund_rv backtest --hedged`. Le signal ne change pas (|z| > 2 sur 60 cotations, exécution à la cotation suivante, sortie au changement de signe de z ou après 20 cotations) ; seule la mesure du gain change.
+Écrit et commité le 2026-12-13 (c6245c4), avant le code qui calcule un chiffre couvert (bd1baad). Les dates de commit sont locales et les quatre commits ont été poussés ensemble : git seul ne prouve pas l'ordre ; la preuve externe est le protocole déposé dans la tâche `task_f7a2fdb27f1b`, antérieure au code (registre des essais : `docs/specs-tried.md`, lignes H1 et F1). Commande : `python -m src.bund_rv backtest --hedged`. Le signal ne change pas (|z| > 2 sur 60 cotations, exécution à la cotation suivante, sortie au changement de signe de z ou après 20 cotations) ; seule la mesure du gain change.
 
 **Issue la plus probable, écrite avant le calcul : « non démontré » ou « ne paie pas ».** Le gain brut non couvert (R4) est de 0,3 à 1,5 bp par trade ; la couverture ajoute deux jambes de coût et le bruit des voisins.
 
@@ -164,7 +164,7 @@ Couverture :
 - Poids en unités de DV01, fixes jusqu'à la sortie : w_L = (T_i − T_S)/(T_L − T_S), w_S = 1 − w_L, T = `years` en a. Sans S : L seul, w_L = 1. Sans L (cible la plus longue, choix pris par symétrie) : S seul, w_S = 1. Ces trades sont marqués `couv_1_jambe` ; leur part est publiée par tranche.
 - Spread s = y_i − w_S·y_S − w_L·y_L sur les rendements cotés (bp). Gain couvert, en bp par unité de DV01 de la cible : side × (s_e − s_a), même signe que `pnl_bp` (side = −signe(z)). Une jambe sans cotation valide en e prend sa cotation valide suivante ; une jambe qui n'en a plus (sortie du panneau à moins d'un an, ou fin des données) fait écarter le trade, et le nombre de trades écartés est publié par tranche.
 - Coût : un bid-offer complet par jambe et par aller-retour, Σ sur i, S, L de |w| × centimes(tranche de la jambe) × bp_par_centime(jambe), w_i = 1, bp_par_centime = 0,01 / DV01 de la jambe en a ; tables `COST_CENTS` bas et haut inchangées (« Backtest après coûts »). Net bas et net haut.
-- Carry au taux GC, colonne secondaire hors décision : −side × (carry_i − w_S·carry_S − w_L·carry_L) × cotations tenues / 63, carry 3 mois du panneau en a, cotations tenues = cotations valides de la cible de a (exclue) à e (incluse).
+- Carry au zéro Bund 3 mois (proxy du repo GC, comme le carry du panneau), colonne secondaire hors décision : −side × (carry_i − w_S·carry_S − w_L·carry_L) × cotations tenues / 63, carry 3 mois du panneau en a, cotations tenues = cotations valides de la cible de a (exclue) à e (incluse).
 
 Échantillons :
 - Confirmatoire : entrées (date a) du 2021-07-01 au 2026-11-30 (panneau complet à partir du 2021-06-10).
@@ -187,7 +187,7 @@ Suivi en avant (F1), seul test qui peut confirmer :
 - Durée n_mois = (2,49 × σ_m / μ)² mois (puissance 80 % à 5 % unilatéral), μ et σ_m = moyenne et écart-type de la série mensuelle du 1-2 ans couvert net bas sur l'échantillon confirmatoire, fixée par commit avant le premier trade suivi. Si μ ≤ 0, aucune durée n'a de puissance : le suivi est sans objet.
 - Lancer : `python -m src.bund_rv fetch && python -m src.bund_rv build && python -m src.bund_rv backtest --hedged --track`. Rien n'est planifié ; la décision se lit seulement quand n_mois mois se sont écoulés.
 
-Hors de portée (rien de tout cela n'est mesuré) : prix exécutables (BBSSY = cours de bourse quotidiens), vrai bid-offer des titres hors référence, repo spécial (le carry est au taux GC), couverture par futures, taille et impact de marché, partie courte avant 2020 et univers complet avant mi-2021 (biais de survie de l'API).
+Hors de portée (rien de tout cela n'est mesuré) : prix exécutables (BBSSY = cours de bourse quotidiens), vrai bid-offer des titres hors référence, repo spécial (le carry est financé au zéro Bund 3 mois, proxy du GC), couverture par futures, taille et impact de marché, partie courte avant 2020 et univers complet avant mi-2021 (biais de survie de l'API).
 
 Résultat H1 (BBSSY au 2026-12-11, premier calcul couvert, tête bd1baad ; sortie complète dans la PR) :
 
@@ -200,8 +200,8 @@ Résultat H1 (BBSSY au 2026-12-11, premier calcul couvert, tête bd1baad ; sorti
 | 15 ans et plus | 354 / 60 | 0,06 | −0,20 | −8,48 | ne paie pas | 0,46 [−0,07 ; 0,98] | 9,3 % | 0 |
 
 - **Le screen ne paie pas sur l'historique** : aucune tranche ne paie ; quatre sur cinq « ne paient pas » même au coût bas (p Holm < 0,001). Le 1-2 ans reste « non démontré » : son point mort (0,46 centime par jambe) est sous le coût bas de ses jambes (0,5 centime en 1-2 ans, 1 centime en 2-5 ans).
-- La couverture retire l'essentiel du gain : brut moyen 0,02 à 0,65 bp contre 0,34 à 1,54 bp sans couverture (R4), corrélation 0,36 par trade entre les deux. Le retour à la moyenne mesuré en R1-R4 était surtout celui d'un segment entier de la courbe contre la Svensson, que les voisins portent aussi, pas celui d'un titre contre ses voisins.
-- Carry GC du barbell : −0,005 à +0,03 bp, sans effet.
+- La couverture retire l'essentiel du gain : brut moyen 0,02 à 0,65 bp contre 0,34 à 1,54 bp sans couverture (R4), corrélation 0,36 par trade entre les deux (ligne « Corrélation » de `backtest --hedged`). Le retour à la moyenne mesuré en R1-R4 était surtout celui d'un segment entier de la courbe contre la Svensson, que les voisins portent aussi, pas celui d'un titre contre ses voisins.
+- Carry du barbell (zéro Bund 3 mois, proxy GC) : −0,005 à +0,03 bp, sans effet.
 - Suivi F1 : μ = −0,07 bp par mois sur le 1-2 ans net bas, donc n_mois sans objet (`N_MOIS = nan`) ; `--track` le dit et ne conclura jamais.
 - Diagnostics : entrée retardée de 1 ou 2 cotations, mêmes verdicts (1-2 ans net bas +0,02 et +0,03 bp, non démontré ; les quatre autres ne paient pas). Par année, net bas négatif chaque année de 2015 à 2026 (−0,21 à −0,53 bp par trade). Exploratoire (entrées avant 2021-07-01) : les cinq tranches « ne paient pas ».
-- Trades écartés : 18 du 1-2 ans (6 %), dont la jambe S est passée sous un an avant la sortie (hors panneau), et 1 en 5-10 ans (jour sans autre cotation valide).
+- Trades écartés (colonne `dropped`) : 18 du 1-2 ans (6 %) et 1 en 5-10 ans. Raison, vérifiée par un calcul ponctuel hors commande (dernière cotation valide de chaque jambe avant la sortie) : pour les 18, la jambe S est à 0,93-1,00 an de son échéance à la sortie, donc hors panneau ; le 5-10 ans est le 2022-06-16, jour sans autre cotation valide. Tous dans la seule tranche « non démontré ». Choisir S parmi les titres encore à plus d'un an à a + 20 cotations les garderait : ce serait un nouvel essai, à inscrire d'abord dans `docs/specs-tried.md`.

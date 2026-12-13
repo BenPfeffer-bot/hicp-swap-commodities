@@ -270,7 +270,8 @@ def hedge(bt: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
     """Trades sur titres couverts en a par S (plus proche maturité strictement sous la cible) et L (strictement
     au-dessus), cotés en a, poids DV01 w_L = (T_i − T_S)/(T_L − T_S), w_S = 1 − w_L ; une jambe seule si l'autre
     manque (one_leg). gross_bp = side × Δ(y_i − w_S·y_S − w_L·y_L), chaque jambe prise à sa 1re cotation valide ≥ sortie
-    (NaN si aucune : trade écarté). cpc_bp = Σ|w|·bp par centime ; cost_{low,high}_bp ; carry_bp au taux GC."""
+    (NaN si aucune : trade écarté). cpc_bp = Σ|w|·bp par centime ; cost_{low,high}_bp ; carry_bp financé au zéro
+    Bund 3 mois (proxy GC) ; unhedged_bp = pnl_bp du trade non couvert."""
     p = panel.dropna(subset=["yield"])
     day = {d: g.set_index("isin") for d, g in p.groupby("date")}
     ys = {k: g.set_index("date")["yield"].sort_index() for k, g in p.groupby("isin")}
@@ -291,19 +292,28 @@ def hedge(bt: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
         cents = COST_CENTS.loc[pd.cut(legs["years"], BUCKETS, labels=COST_CENTS.index)].to_numpy()
         held = ((ys[r.series].index > r.entry) & (ys[r.series].index <= r.exit)).sum()
         rows.append((r.series, r.entry, r.exit, r.side, ti, S, L, 1 - wL if S else 0.0, wL, len(k) < 3, gross,
-                     wbpc.sum(), *(wbpc @ cents), -r.side * (k.to_numpy() @ legs["carry_bp"].to_numpy()) * held / 63))
+                     wbpc.sum(), *(wbpc @ cents), -r.side * (k.to_numpy() @ legs["carry_bp"].to_numpy()) * held / 63,
+                     r.pnl_bp))
     h = pd.DataFrame(rows, columns=["series", "entry", "exit", "side", "years", "S", "L", "w_S", "w_L", "one_leg",
-                                    "gross_bp", "cpc_bp", *[f"cost_{c}_bp" for c in COST_CENTS], "carry_bp"])
+                                    "gross_bp", "cpc_bp", *[f"cost_{c}_bp" for c in COST_CENTS], "carry_bp",
+                                    "unhedged_bp"])
     h.insert(5, "bucket", pd.cut(h["years"], BUCKETS, labels=COST_CENTS.index).astype(str))
     return h
 
 
 
+def nw_variance(x: np.ndarray, lags: int) -> float:
+    """Variance de long terme Newey-West (Bartlett), même formule que `src.ml.nw_variance` (module ML gelé)."""
+    x = x - x.mean()
+    v = x @ x / len(x)
+    for k in range(1, lags + 1):
+        v += 2 * (1 - k / (lags + 1)) * (x[k:] @ x[:-k]) / len(x)
+    return float(v)
+
+
 def nw_test(x) -> tuple[float, float, float, float]:
     """Moyenne, écart-type Newey-West (Bartlett, 2 retards), t, p unilatéral (H1 : moyenne > 0, Student n − 1)."""
     from scipy import stats
-
-    from src.ml import nw_variance
 
     x = np.asarray(x, dtype=float)
     se = np.sqrt(nw_variance(x, 2) / len(x))
@@ -316,8 +326,6 @@ def hedged_table(h: pd.DataFrame) -> pd.DataFrame:
     (net bas < 0), verdict, point mort en centimes par jambe et IC 95 % (méthode delta), part couv_1_jambe."""
     from scipy import stats
     from statsmodels.stats.multitest import multipletests
-
-    from src.ml import nw_variance
 
     rows = {}
     for b, g in h.dropna(subset=["gross_bp"]).groupby("bucket"):
@@ -465,6 +473,9 @@ def cmd_hedged(track: bool = False) -> int:
     print("\nScreen : " + ("paie" if (t["verdict"] == "paie").any() else "ne paie pas sur l'historique (aucune tranche ne paie)"))
     print(f"Suivi F1 : n_mois = (2,49 σ_m / μ)² = {n_months(monthly_net_low(conf)):.1f} "
           "(1-2 ans couvert net bas, confirmatoire ; NaN si μ ≤ 0)")
+    ok = conf.dropna(subset=["gross_bp"])
+    print(f"Corrélation par trade, gain couvert / non couvert (confirmatoire) : "
+          f"{np.corrcoef(ok['gross_bp'], ok['unhedged_bp'])[0, 1]:.2f}")
     print(f"\nExploratoire, univers de survivants : entrées avant {CONFIRM[0].date()}")
     print(hedged_table(h[h["entry"] < CONFIRM[0]]).to_string(**fmt))
     for delay in (1, 2):

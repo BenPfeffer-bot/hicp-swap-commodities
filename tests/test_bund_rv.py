@@ -257,6 +257,7 @@ def test_hedge_is_the_dv01_and_maturity_neutral_barbell_of_the_two_quoted_neighb
     s_a = 100 * (2.50 - wS * 2.20 - wL * 2.80)
     s_e = 100 * (2.40 - wS * 2.21 - wL * 2.86)  # L sans cotation en e : sa cotation valide suivante (e2)
     assert h["gross_bp"] == pytest.approx(-1 * (s_e - s_a))
+    assert h["unhedged_bp"] == 10.0
     assert h["carry_bp"] == pytest.approx(1 * (3.0 - wS * 1.0 - wL * 2.0) * 2 / 63)  # 2 cotations tenues (m, e)
     q = p[p["date"] == a].set_index("isin")
     bpc = {k: 0.01 / (clean_at_yield(q.loc[k, "coupon"], q.loc[k, "maturity"], a, q.loc[k, "yield"] - 0.005)
@@ -333,3 +334,29 @@ def test_forward_tracking_length_is_the_80_percent_power_rule():
     x = pd.Series([1.0, 3.0, 2.0, 0.0])
     assert R.n_months(x) == pytest.approx((2.49 * x.std() / x.mean()) ** 2)
     assert np.isnan(R.n_months(-x))
+
+
+def test_cmd_hedged_prints_the_screen_verdict_and_track_never_decides_without_a_duration(monkeypatch, capsys):
+    h = synthetic_hedged()
+    h = pd.concat([h, h.assign(entry=h["entry"] - pd.DateOffset(years=6))], ignore_index=True)  # + exploratoire
+    h = h.assign(unhedged_bp=h["gross_bp"] + 1.0)
+    p = pd.DataFrame({"date": [D], "isin": "DE0000000001", "resid_bp": 0.0, "z": 0.0})
+    tr = pd.DataFrame({"date": [D], "trade": "2s10s", "value_bp": 0.0, "z": 0.0})
+    monkeypatch.setattr(R, "_load", lambda: (p, tr))
+    monkeypatch.setattr(R, "hedge", lambda bt, panel: h)
+    assert R.cmd_hedged() == 0
+    out = capsys.readouterr().out
+    assert "Screen : paie" in out and "Exploratoire" in out and "retardée de 2" in out and "Corrélation" in out
+    monkeypatch.setattr(R, "hedge", lambda bt, panel: h[h["bucket"] != "1-2y"])
+    R.cmd_hedged()
+    assert "Screen : ne paie pas" in capsys.readouterr().out
+    assert R.cmd_hedged(track=True) == 0
+    assert "Décision : aucune, le suivi n'a pas de durée" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("args", [["backtest", "--foo"], ["backtest", "--track"], ["backtest", "--costs", "x"], []])
+def test_cli_rejects_unknown_arguments(args):
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, "-m", "src.bund_rv", *args], capture_output=True, text=True)
+    assert r.returncode == 2 and "usage" in r.stderr
