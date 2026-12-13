@@ -10,8 +10,7 @@ Interdits : paramètre propre à un titre ou à une date, indicatrice de calendr
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
 la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 3 mois.
 Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = RIDGE × moyenne de la diagonale de ZᵀKZ) sur les
-mouvements des 4 futures en bp de leur CTD ; w_k += δ_k × DV01 titre / DV01 future k. Dans les sommes, le résidu
-B3 de chaque ligne passée est écrêté à ±CLIP bp.
+mouvements des 4 futures en bp de leur CTD ; w_k += δ_k × DV01 titre / DV01 future k.
 """
 from __future__ import annotations
 
@@ -24,7 +23,6 @@ K = H.K
 WINDOW = pd.DateOffset(months=24)
 HALF_LIFE = 91.0  # jours
 RIDGE = 0.05      # α = RIDGE × moyenne de la diagonale de ZᵀKZ
-CLIP = 5.0        # bp : résidu B3 d'une ligne passée écrêté dans les sommes de régression
 BINS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 35, np.inf]
 
 
@@ -43,7 +41,6 @@ def _daily(past: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     dv = past["dv01"].to_numpy()
     y = (past["dprice1"] - past["fund1"]).to_numpy() / dv
     x = np.where(w == 0, 0.0, w * past[[f"dF1_{k}" for k in K]].to_numpy()).sum(axis=1) / dv
-    y = x + np.clip(y - x, -CLIP, CLIP)  # une cotation aberrante ne tire pas l'estimation
     z = _u(past)
     cols = np.column_stack([np.ones(len(x)), x * x, x * y, z * x[:, None], z * y[:, None],
                             (z[:, :, None] * z[:, None, :]).reshape(len(x), -1)])
