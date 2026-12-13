@@ -262,7 +262,7 @@ def cost_table(bt: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
 # Protocole H1 (docs/assumptions.md, « Backtest couvert ») : fixé avant tout chiffre couvert.
 CONFIRM = (pd.Timestamp("2021-07-01"), pd.Timestamp("2026-11-30"))  # entrées de l'échantillon confirmatoire
 TRACK_START = pd.Timestamp("2026-12-13")  # suivi en avant F1 : entrées à partir du commit du protocole
-N_MOIS = None                             # durée du suivi F1 (mois), fixée par commit après H1, avant le 1er trade suivi
+N_MOIS = np.nan  # durée du suivi F1 (mois), fixée après H1 : μ ≤ 0 (−0,07 bp/mois), aucune durée n'a de puissance
 BUCKETS = [0, 2, 5, 10, 15, np.inf]
 
 
@@ -439,14 +439,17 @@ def cmd_hedged(track: bool = False) -> int:
     fmt = dict(float_format=lambda v: f"{v:.3f}")
     if track:
         x = monthly_net_low(h[h["entry"] >= TRACK_START])
-        end = TRACK_START + pd.DateOffset(months=int(np.ceil(N_MOIS))) if N_MOIS else None
+        end = TRACK_START + pd.DateOffset(months=int(np.ceil(N_MOIS))) if N_MOIS > 0 else None
         print(f"Suivi F1 (protocole H1) : 1-2 ans couvert, net du coût bas, entrées depuis {TRACK_START.date()}, "
-              f"cotations jusqu'au {panel['date'].max().date()} ; durée fixée : {N_MOIS} mois (fin {end and end.date()}).")
+              f"cotations jusqu'au {panel['date'].max().date()} ; durée fixée : "
+              + (f"{N_MOIS:.0f} mois (fin {end.date()})." if end else "sans objet, μ ≤ 0 sur H1 (aucune puissance)."))
         print(f"{len(x)} mois avec trade, moyenne {x.mean():.3f} bp" if len(x) else "aucun trade suivi")
         if len(x) > 2:
             mean, se, t, p = nw_test(x)
             print(f"t = {t:.2f}, p unilatéral = {p:.4f}")
-        if end is None or panel["date"].max() < end:
+        if end is None:
+            print("Décision : aucune, le suivi n'a pas de durée (le test ne peut pas confirmer).")
+        elif panel["date"].max() < end:
             print("Décision : aucune avant la fin de la durée fixée.")
         else:
             print("Décision : " + ("confirmé" if len(x) > 2 and nw_test(x)[3] < 0.05 else "non confirmé"))

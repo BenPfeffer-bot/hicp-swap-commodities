@@ -188,3 +188,20 @@ Suivi en avant (F1), seul test qui peut confirmer :
 - Lancer : `python -m src.bund_rv fetch && python -m src.bund_rv build && python -m src.bund_rv backtest --hedged --track`. Rien n'est planifié ; la décision se lit seulement quand n_mois mois se sont écoulés.
 
 Hors de portée (rien de tout cela n'est mesuré) : prix exécutables (BBSSY = cours de bourse quotidiens), vrai bid-offer des titres hors référence, repo spécial (le carry est au taux GC), couverture par futures, taille et impact de marché, partie courte avant 2020 et univers complet avant mi-2021 (biais de survie de l'API).
+
+Résultat H1 (BBSSY au 2026-12-11, premier calcul couvert, tête bd1baad ; sortie complète dans la PR) :
+
+| Tranche | Trades / mois | Brut couvert (bp) | Net bas | Net haut | Verdict | Point mort, centimes par jambe [IC 95 %] | couv_1_jambe | Écartés |
+|---|---|---|---|---|---|---|---|---|
+| 1-2 ans | 297 / 59 | 0,65 | −0,07 | −8,70 | non démontré (p Holm « ne paie pas » 0,38) | 0,46 [0,16 ; 0,76] | 8,1 % | 18 |
+| 2-5 ans | 626 / 64 | 0,08 | −0,56 | −5,00 | ne paie pas | 0,13 [−0,00 ; 0,26] | 0 % | 0 |
+| 5-10 ans | 630 / 64 | 0,02 | −0,54 | −6,13 | ne paie pas | 0,06 [−0,38 ; 0,51] | 0 % | 1 |
+| 10-15 ans | 154 / 47 | 0,05 | −0,30 | −12,21 | ne paie pas | 0,24 [−0,44 ; 0,92] | 0 % | 0 |
+| 15 ans et plus | 354 / 60 | 0,06 | −0,20 | −8,48 | ne paie pas | 0,46 [−0,07 ; 0,98] | 9,3 % | 0 |
+
+- **Le screen ne paie pas sur l'historique** : aucune tranche ne paie ; quatre sur cinq « ne paient pas » même au coût bas (p Holm < 0,001). Le 1-2 ans reste « non démontré » : son point mort (0,46 centime par jambe) est sous le coût bas de ses jambes (0,5 centime en 1-2 ans, 1 centime en 2-5 ans).
+- La couverture retire l'essentiel du gain : brut moyen 0,02 à 0,65 bp contre 0,34 à 1,54 bp sans couverture (R4), corrélation 0,36 par trade entre les deux. Le retour à la moyenne mesuré en R1-R4 était surtout celui d'un segment entier de la courbe contre la Svensson, que les voisins portent aussi, pas celui d'un titre contre ses voisins.
+- Carry GC du barbell : −0,005 à +0,03 bp, sans effet.
+- Suivi F1 : μ = −0,07 bp par mois sur le 1-2 ans net bas, donc n_mois sans objet (`N_MOIS = nan`) ; `--track` le dit et ne conclura jamais.
+- Diagnostics : entrée retardée de 1 ou 2 cotations, mêmes verdicts (1-2 ans net bas +0,02 et +0,03 bp, non démontré ; les quatre autres ne paient pas). Par année, net bas négatif chaque année de 2015 à 2026 (−0,21 à −0,53 bp par trade). Exploratoire (entrées avant 2021-07-01) : les cinq tranches « ne paient pas ».
+- Trades écartés : 18 du 1-2 ans (6 %), dont la jambe S est passée sous un an avant la sortie (hors panneau), et 1 en 5-10 ans (jour sans autre cotation valide).
