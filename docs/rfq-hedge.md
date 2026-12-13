@@ -42,7 +42,7 @@ uv run python -m src.rfq_hedge price DE0001102473 2020-08-24   # prix et rendeme
 uv run python -m src.rfq_hedge build                      # événements -> data/processed/rfq_hedge_events.parquet
 uv run python -m src.rfq_hedge baselines                  # B1, B2, B3 par pli de développement, barre
 uv run python -m src.rfq_hedge metric [--incumbent f.json]  # méthode (src/rfq_hedge_method.py), sha256, règle de garde
-uv run python -m src.rfq_hedge test                       # une fois, après le commit de clôture de la boucle
+uv run python -m src.rfq_hedge test                       # après le commit de clôture de la boucle
 ```
 
 ## Formes de données
@@ -165,7 +165,12 @@ la clôture, `build` couvre toute la période et les derniers jours de 2022, don
 janvier 2023, entrent dans le pli 2022 : `metric` donne alors 0,4369 (même méthode) et `baselines` 0,6435 (B1),
 0,6121 (B2), 0,5064 (B3).
 
-## Test (lu une fois, après la clôture)
+## Test (après la clôture)
+
+Ce qui est établi sur la lecture du test : git ne peut pas prouver une lecture unique, et la branche a été réécrite.
+Mais aucune décision n'a pu dépendre du test : l'évaluateur refuse les dates ≥ 2023-01-01 sans le commit de
+clôture (`guard_dates`, `cutoff`), le fichier d'événements de la boucle s'arrêtait au 2022-12-31 (dernier
+événement 2022-12-29), et `src/rfq_hedge_method.py` n'a pas changé après le commit de clôture.
 
 `uv run python -m src.rfq_hedge test`, 2023-01-02 → 2026-11-27, 60 847 événements, méthode = dernière version gardée
 (itération 20), après 25 itérations de boucle. RMS du résidu, bp, moyenne simple des 4 tranches.
@@ -188,8 +193,14 @@ janvier 2023, entrent dans le pli 2022 : `metric` donne alors 0,4369 (même mét
 
 ## Limites
 
-- Futures synthétiques en développement et au test : pas de base nette, pas d'option de livraison, CTD fixé la
-  veille. Le contrôle réel ne couvre que 2 mois et il est noyé dans le décalage horaire.
+- Portée exacte : le future synthétique est le CTD BBSSY divisé par son facteur de conversion. La méthode a appris
+  une meilleure couverture par des CTD cotés de façon synchrone, dans un monde à base nette nulle et sans option de
+  livraison (CTD fixé la veille). Le gain ne se transmet aux futures réels que si le future suit CTD / CF au jour le
+  jour : plausible, non testé. Statut : « non démontré sur futures réels », pas « réfuté ». Le contrôle réel ne
+  couvre que 2 mois et il est noyé dans le décalage horaire.
+- Taille du gain : environ 0,07 bp de RMS du résidu par jour et par unité de DV01 (0,6390 → 0,5665), de l'ordre
+  d'une fraction de bid-offer, sans coûts d'exécution ni de marge. Statistiquement réel, valeur économique non
+  mesurée.
 - BBSSY ne garde que les titres vivants à mi-2022 : paniers et tranches incomplets avant 2020.
 - Pas de coût d'exécution ni de financement des appels de marge des futures ; repo = zéro Svensson 3 mois, pas de
   titres spéciaux.
