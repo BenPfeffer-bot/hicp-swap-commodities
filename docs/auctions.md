@@ -38,6 +38,7 @@ titre et mesure.
 - ES : `es_number` lit le dernier séparateur comme décimale. Dans le brut du 2026-12-13, aucun montant stocké n'a la
   forme ambiguë « 1.500 » : les 66 valeurs à 3 chiffres après le séparateur sont des 2e tours (non stockés, point
   décimal) ou des non-compétitifs à virgule décimale (« 0,002 »), lus correctement.
+  `parse_es` refuse désormais un montant stocké de forme « 1.500 » au lieu de le lire 1,5.
 - DE : une ligne OH de Bubill (2025-05-13) a un volume de −500 M€ : gardée telle que publiée (hors étude).
 
 ### available_at

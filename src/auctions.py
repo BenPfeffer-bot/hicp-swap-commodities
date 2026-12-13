@@ -146,6 +146,11 @@ def parse_es(raw: pd.DataFrame) -> pd.DataFrame:
         d = dict(zip(g["label"][::-1], g["text"][::-1]))  # première occurrence d'une étiquette
         if not {"Auction date", "Maturity date"} <= d.keys():
             raise ValueError(f"fiche ES {i} sans date d'adjudication ou d'échéance")
+        # Fiches à virgule décimale : « 1.500 » serait lu 1,5 par es_number ; aucun montant stocké n'a cette forme au
+        # 2026-12-13 (les 66 cas à 3 chiffres sont des 2e tours non stockés ou des « 0,002 »), on refuse s'il en vient.
+        odd = [k for k, f in ES_FIELDS.items() if f.endswith("_eur_m") and re.fullmatch(r"-?\d{1,3}\.\d{3}", d.get(k, ""))]
+        if odd:
+            raise ValueError(f"fiche ES {i} : montant ambigu (milliers ou décimales ?) {[(k, d[k]) for k in odd]}")
         mat = pd.to_datetime(d["Maturity date"], format="%m/%d/%Y")
         c = re.search(r"\d+(?:[.,]\d+)?", d.get("Coupon", ""))  # « B 2.35% », « O  2,15% (TM 10y 3m) », « O €i 1 »
         coupon = es_number(c[0]) if c else np.nan

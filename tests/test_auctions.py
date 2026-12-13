@@ -118,6 +118,10 @@ def test_parse_es_bond_and_bill_with_madrid_1pm_utc():
     assert A.parse_es(twice)["source_url"].tolist() == ["u1", "u3"]  # doublon identique retiré, l'autre gardé
     with pytest.raises(ValueError, match="doublons"):
         A.observations(A.parse_es(twice))
+    with pytest.raises(ValueError, match="montant ambigu"):
+        A.parse_es(es_raw([(4, "BONOS", [*BONO[:5], ("Nominal bid amount", "1.500"), *BONO[6:]])]))
+    ok = es_raw([(5, "BONOS", [*BONO[:13], ("Non-competitive bids (nominal)", "0,002"), *BONO[14:]])])
+    assert A.parse_es(ok)["noncomp_eur_m"][0] == pytest.approx(0.002)  # virgule décimale : pas ambigu
 
 
 LISTING = ('<a href="https://x/r?p_p_id=P&amp;{p}entryId=305299&amp;{p}type=BONOS">a</a>'
