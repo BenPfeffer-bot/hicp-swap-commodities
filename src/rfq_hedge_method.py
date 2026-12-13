@@ -8,7 +8,7 @@ hedge(ev, hist) -> tableau (len(ev), 4) : nominal de FGBS, FGBM, FGBL, FGBX vend
 Interdits : paramètre propre à un titre ou à une date, indicatrice de calendrier, statistique sur tout le développement.
 
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
-la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 3 mois.
+la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 60 jours.
 Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = RIDGE × moyenne de la diagonale de ZᵀKZ) sur les
 mouvements des 4 futures en bp de leur CTD et sur ces mouvements × (années − borne basse de la classe) ;
 w_k += (δ_k + δ'_k × écart) × DV01 titre / DV01 future k.
@@ -22,7 +22,7 @@ from src import rfq_hedge as H
 
 K = H.K
 WINDOW = pd.DateOffset(months=24)
-HALF_LIFE = 91.0  # jours
+HALF_LIFE = 60.0  # jours
 RIDGE = 0.05      # α = RIDGE × moyenne de la diagonale de ZᵀKZ
 MIN_N = 60        # lignes dans la fenêtre pour estimer une classe, sinon B3
 BINS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 35, np.inf]
