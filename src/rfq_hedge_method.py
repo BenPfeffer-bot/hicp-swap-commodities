@@ -9,7 +9,7 @@ Interdits : paramètre propre à un titre ou à une date, indicatrice de calendr
 
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
 la couverture B3 (en bp de DV01), réestimée au 1er de chaque mois sur les 24 mois précédents (end1 < 1er du mois), poids de demi-vie 3 mois.
-Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = moyenne de la diagonale de Z'KZ) sur les
+Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = RIDGE × moyenne de la diagonale de ZᵀKZ) sur les
 mouvements des 4 futures en bp de leur CTD ; w_k += δ_k × DV01 titre / DV01 future k.
 """
 from __future__ import annotations
@@ -22,6 +22,7 @@ from src import rfq_hedge as H
 K = H.K
 WINDOW = pd.DateOffset(months=24)
 HALF_LIFE = 91.0  # jours
+RIDGE = 0.25      # α = RIDGE × moyenne de la diagonale de ZᵀKZ
 BINS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 35, np.inf]
 
 
@@ -45,7 +46,7 @@ def _fit(past: pd.DataFrame, m0: pd.Timestamp) -> dict:
             lam = float((k[m] * x[m]) @ y[m] / ((k[m] * x[m]) @ x[m]))
             z, r = u[m], y[m] - lam * x[m]
             zkz = (z * k[m][:, None]).T @ z
-            delta = np.linalg.solve(zkz + np.trace(zkz) / len(K) * np.eye(len(K)), (z * k[m][:, None]).T @ r)
+            delta = np.linalg.solve(zkz + RIDGE * np.trace(zkz) / len(K) * np.eye(len(K)), (z * k[m][:, None]).T @ r)
             out[b] = (lam, delta)
     return out
 
