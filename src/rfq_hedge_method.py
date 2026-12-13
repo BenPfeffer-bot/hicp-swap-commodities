@@ -9,7 +9,7 @@ Interdits : paramètre propre à un titre ou à une date, indicatrice de calendr
 
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
 la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 3 mois.
-Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α_j = RIDGE × (ZᵀKZ)_jj) sur les
+Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = RIDGE × moyenne de la diagonale de ZᵀKZ) sur les
 mouvements des 4 futures en bp de leur CTD et sur ces mouvements × (années − borne basse de la classe) ;
 w_k += (δ_k + δ'_k × écart) × DV01 titre / DV01 future k.
 """
@@ -23,7 +23,7 @@ from src import rfq_hedge as H
 K = H.K
 WINDOW = pd.DateOffset(months=24)
 HALF_LIFE = 91.0  # jours
-RIDGE = 0.05      # α_j = RIDGE × (ZᵀKZ)_jj (ridge standardisé)
+RIDGE = 0.05      # α = RIDGE × moyenne de la diagonale de ZᵀKZ
 MIN_N = 60        # lignes dans la fenêtre pour estimer une classe, sinon B3
 BINS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 35, np.inf]
 
@@ -76,7 +76,7 @@ def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
             s = S[b]
             lam = s[2] / s[1]
             zkz = s[3 + 2 * nk:].reshape(nk, nk)
-            delta = np.linalg.solve(zkz + RIDGE * np.diag(np.diag(zkz)), s[3 + nk:3 + 2 * nk] - lam * s[3:3 + nk])
+            delta = np.linalg.solve(zkz + RIDGE * np.trace(zkz) / nk * np.eye(nk), s[3 + nk:3 + 2 * nk] - lam * s[3:3 + nk])
             r = rows[eb[rows] == b]
             add = (delta[None, :4] + delta[None, 4:] * off[r, None]) * ev["dv01_p"].to_numpy()[r, None] / fd[r]
             w[r] = lam * w[r] + np.where(np.isfinite(fd[r]), add, 0.0)
