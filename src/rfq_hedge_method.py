@@ -9,6 +9,8 @@ Interdits : paramètre propre à un titre ou à une date, indicatrice de calendr
 
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
 la couverture B3 (en bp de DV01), réestimée au 1er de chaque mois sur les 24 mois précédents (end1 < 1er du mois), poids de demi-vie 3 mois.
+Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = moyenne de la diagonale de Z'KZ) sur les
+mouvements des 4 futures en bp de leur CTD ; w_k += δ_k × DV01 titre / DV01 future k.
 """
 from __future__ import annotations
 
@@ -27,16 +29,24 @@ def _bin(df: pd.DataFrame) -> np.ndarray:
     return np.digitize(df["years"].to_numpy(), BINS)
 
 
+def _u(df: pd.DataFrame) -> np.ndarray:
+    return np.nan_to_num(df[[f"dF1_{k}" for k in K]].to_numpy() / df[[f"fdv01_{k}" for k in K]].to_numpy())
+
+
 def _fit(past: pd.DataFrame, m0: pd.Timestamp) -> dict:
     k = 0.5 ** ((m0 - past["end1"]).dt.days.to_numpy() / HALF_LIFE)
     w = H.weights(past, "B3")
     y = (past["dprice1"] - past["fund1"]).to_numpy() / past["dv01"].to_numpy()
     x = np.where(w == 0, 0.0, w * past[[f"dF1_{k}" for k in K]].to_numpy()).sum(axis=1) / past["dv01"].to_numpy()
-    out, bins = {}, _bin(past)
+    out, bins, u = {}, _bin(past), _u(past)
     for b in np.unique(bins):
         m = bins == b
         if m.sum() >= 250:
-            out[b] = float((k[m] * x[m]) @ y[m] / ((k[m] * x[m]) @ x[m]))
+            lam = float((k[m] * x[m]) @ y[m] / ((k[m] * x[m]) @ x[m]))
+            z, r = u[m], y[m] - lam * x[m]
+            zkz = (z * k[m][:, None]).T @ z
+            delta = np.linalg.solve(zkz + np.trace(zkz) / len(K) * np.eye(len(K)), (z * k[m][:, None]).T @ r)
+            out[b] = (lam, delta)
     return out
 
 
@@ -45,7 +55,9 @@ def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
     month = ev["date"].dt.to_period("M").dt.start_time
     for m0 in month.unique():
         lam = _fit(hist[(hist["end1"] < m0) & (hist["end1"] >= m0 - WINDOW)], m0)
-        for b, g in lam.items():
+        for b, (g, delta) in lam.items():
             m = (month == m0).to_numpy() & (_bin(ev) == b)
-            w[m] *= g
+            fd = ev.loc[m, [f"fdv01_{k}" for k in K]].to_numpy()
+            add = delta[None, :] * ev.loc[m, "dv01_p"].to_numpy()[:, None] / fd
+            w[m] = g * w[m] + np.where(np.isfinite(fd), add, 0.0)
     return w
