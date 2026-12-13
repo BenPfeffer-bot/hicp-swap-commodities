@@ -154,3 +154,34 @@ Méthode finale (itération 20) : B3 × λ par classe de maturité restante (1 a
 30, 35), plus une surcouche ridge (α = 0,05 × moyenne de la diagonale) sur les mouvements des 4 futures en bp et ces
 mouvements × années au-delà de la borne de la classe. Estimation chaque jour sur les 24 mois précédents (end1 < t0),
 poids de demi-vie 91 jours, au moins 60 lignes par classe (sinon B3).
+
+## Test (lu une fois, après la clôture)
+
+`uv run python -m src.rfq_hedge test`, 2023-01-02 → 2026-11-27, 60 847 événements, méthode = dernière version gardée
+(itération 20), après 25 itérations de boucle. RMS du résidu, bp, moyenne simple des 4 tranches.
+
+| | H = 1 (métrique) | H = 5 (secondaire) | ratio de couverture | Bund | Bobl | Schatz | Buxl |
+|---|---|---|---|---|---|---|---|
+| méthode | **0,5665** | 0,9207 | 0,976 | 0,3306 | 0,5541 | 0,9471 | 0,4342 |
+| B1 | 0,7973 | 1,3693 | 1,000 | 0,4978 | 0,8083 | 1,2199 | 0,6630 |
+| B2 | 0,7840 | 1,3747 | 0,992 | 0,4808 | 0,8303 | 1,1846 | 0,6404 |
+| B3 (barre) | 0,6390 | 1,0073 | 0,999 | 0,3697 | 0,6088 | 1,1182 | 0,4591 |
+
+- (i) RMS méthode / barre = 0,8866 ≤ 0,95 ; (ii) DM unilatéral HLN, Newey-West 5 retards, sur la série quotidienne :
+  stat −4,006, p < 0,0001. Verdict du protocole : amélioration réelle, sur des futures synthétiques.
+- Contrôle futures réels, H = 2 jours, 2 715 événements entre le 2026-09-30 et le 2026-11-27 (seules séances Eurex
+  publiques) : RMS 3,335 (méthode), 3,354 (B3), 3,360 (B2), 3,395 (B1) avec les settlements Eurex, contre 0,51 à
+  0,82 avec les futures synthétiques sur les mêmes événements. Le résidu réel est dominé par l'écart horaire entre la
+  clôture BBSSY et le settlement Eurex (17:15) ; même ordre des méthodes, écarts minimes devant ce bruit.
+- 40 événements (0,994 à 1 an au sens 365,25 jours, 7 en développement, 33 au test) n'ont pas de tranche et ne
+  comptent pour aucune méthode.
+
+## Limites
+
+- Futures synthétiques en développement et au test : pas de base nette, pas d'option de livraison, CTD fixé la
+  veille. Le contrôle réel ne couvre que 2 mois et il est noyé dans le décalage horaire.
+- BBSSY ne garde que les titres vivants à mi-2022 : paniers et tranches incomplets avant 2020.
+- Pas de coût d'exécution ni de financement des appels de marge des futures ; repo = zéro Svensson 3 mois, pas de
+  titres spéciaux.
+- La méthode s'estime sur les titres du panneau (même source que le résultat) ; un RFQ réel sur un titre non allemand
+  porterait en plus le risque de spread pays.
