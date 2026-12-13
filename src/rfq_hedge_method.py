@@ -8,7 +8,7 @@ hedge(ev, hist) -> tableau (len(ev), 4) : nominal de FGBS, FGBM, FGBL, FGBX vend
 Interdits : paramètre propre à un titre ou à une date, indicatrice de calendrier, statistique sur tout le développement.
 
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
-la couverture B3 (en bp de DV01), réestimée au 1er de chaque mois sur les 12 mois précédents (end1 < 1er du mois).
+la couverture B3 (en bp de DV01), réestimée au 1er de chaque mois sur les 24 mois précédents (end1 < 1er du mois), poids de demi-vie 3 mois.
 """
 from __future__ import annotations
 
@@ -18,7 +18,8 @@ import pandas as pd
 from src import rfq_hedge as H
 
 K = H.K
-WINDOW = pd.DateOffset(months=12)
+WINDOW = pd.DateOffset(months=24)
+HALF_LIFE = 91.0  # jours
 BINS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 35, np.inf]
 
 
@@ -26,7 +27,8 @@ def _bin(df: pd.DataFrame) -> np.ndarray:
     return np.digitize(df["years"].to_numpy(), BINS)
 
 
-def _fit(past: pd.DataFrame) -> dict:
+def _fit(past: pd.DataFrame, m0: pd.Timestamp) -> dict:
+    k = 0.5 ** ((m0 - past["end1"]).dt.days.to_numpy() / HALF_LIFE)
     w = H.weights(past, "B3")
     y = (past["dprice1"] - past["fund1"]).to_numpy() / past["dv01"].to_numpy()
     x = np.where(w == 0, 0.0, w * past[[f"dF1_{k}" for k in K]].to_numpy()).sum(axis=1) / past["dv01"].to_numpy()
@@ -34,7 +36,7 @@ def _fit(past: pd.DataFrame) -> dict:
     for b in np.unique(bins):
         m = bins == b
         if m.sum() >= 250:
-            out[b] = float(x[m] @ y[m] / (x[m] @ x[m]))
+            out[b] = float((k[m] * x[m]) @ y[m] / ((k[m] * x[m]) @ x[m]))
     return out
 
 
@@ -42,7 +44,7 @@ def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
     w = H.weights(ev, "B3").copy()
     month = ev["date"].dt.to_period("M").dt.start_time
     for m0 in month.unique():
-        lam = _fit(hist[(hist["end1"] < m0) & (hist["end1"] >= m0 - WINDOW)])
+        lam = _fit(hist[(hist["end1"] < m0) & (hist["end1"] >= m0 - WINDOW)], m0)
         for b, g in lam.items():
             m = (month == m0).to_numpy() & (_bin(ev) == b)
             w[m] *= g
