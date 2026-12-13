@@ -108,3 +108,49 @@ RMS du résidu à H = 1 jour de cotation, bp, moyenne simple des tranches ; 68 8
 | ratio de couverture moyen | 1,000 | 0,994 | 0,999 |
 
 Barre = B3 (0,5060 bp). La méthode de départ de la boucle est B3.
+
+## Boucle d'amélioration (ledger)
+
+Boucle automatique sans branches parallèles, 25 itérations, seul `src/rfq_hedge_method.py` modifié (sha256 des fichiers figés vérifié à chaque
+`metric`). Décision = règle du protocole : moyenne des plis −1 % au moins ET au moins 5 plis sur 7 meilleurs, contre
+la dernière version gardée. Chaque expérience est un commit `experiment(n)`, chaque rejet un `Revert`. Le journal
+brut de l'outil reste hors git.
+
+RMS du résidu à 1 jour, bp, moyenne des tranches ; plis 2016 → 2022. Départ : B3 = 0,5060.
+
+| n | décision | moyenne | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | changement |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | discard | 0.5238 | 0.4500 | 0.3738 | 0.3104 | 0.3024 | 0.5772 | 0.3565 | 1.2964 | B3 + per-bucket OLS overlay of B3 residual on futures bp moves, expanding past |
+| 2 | keep | 0.4938 | 0.4722 | 0.3585 | 0.2760 | 0.2812 | 0.5318 | 0.3290 | 1.2079 | B3 x per-bucket scalar lambda (no-intercept slope of bond P&L on B3 hedge P&L), trailing 12m, monthly refit |
+| 3 | discard | 0.4839 | 0.4698 | 0.3123 | 0.2760 | 0.2812 | 0.5108 | 0.3290 | 1.2080 | lambda estimated only on past rows with the same set of available contracts |
+| 4 | keep | 0.4888 | 0.4868 | 0.3504 | 0.2757 | 0.2753 | 0.5292 | 0.3238 | 1.1801 | lambda per fine residual-maturity bin (1y steps to 10y, then 12/15/20/25/30/35) instead of 4 buckets |
+| 5 | keep | 0.4833 | 0.4824 | 0.3301 | 0.2746 | 0.2738 | 0.5201 | 0.3243 | 1.1775 | EWMA weights (half-life 3 months) over 24 months instead of flat 12 months |
+| 6 | discard | 0.4802 | 0.4819 | 0.3156 | 0.2719 | 0.2735 | 0.5145 | 0.3257 | 1.1786 | EWMA half-life 1 month instead of 3 |
+| 7 | crash | NA | - | - | - | - | - | - | - | daily refit of lambda (end1 < t0) instead of monthly |
+| 8 | discard | 0.4808 | 0.4766 | 0.3269 | 0.2731 | 0.2735 | 0.5147 | 0.3240 | 1.1768 | daily refit of lambda (end1 < t0) instead of monthly (iteration 7 fixed) |
+| 9 | keep | 0.4728 | 0.4735 | 0.3149 | 0.2670 | 0.2691 | 0.5179 | 0.3194 | 1.1476 | ridge overlay: residual of lambda*B3 on 4 futures bp moves per bin (alpha = mean diag) |
+| 10 | keep | 0.4630 | 0.4646 | 0.3009 | 0.2602 | 0.2644 | 0.5183 | 0.3155 | 1.1176 | weaker ridge: alpha = 0.25 x mean diag |
+| 11 | keep | 0.4537 | 0.4581 | 0.2944 | 0.2533 | 0.2601 | 0.5197 | 0.3125 | 1.0778 | weaker ridge: alpha = 0.05 x mean diag |
+| 12 | discard | 0.4505 | 0.4584 | 0.2962 | 0.2499 | 0.2580 | 0.5250 | 0.3121 | 1.0542 | weaker ridge: alpha = 0.01 x mean diag |
+| 13 | keep | 0.4491 | 0.4519 | 0.2932 | 0.2511 | 0.2592 | 0.5040 | 0.3103 | 1.0739 | daily refit (end1 < t0) of lambda and overlay from weighted daily sums |
+| 14 | discard | 0.4475 | 0.4530 | 0.2811 | 0.2496 | 0.2596 | 0.5026 | 0.3100 | 1.0763 | EWMA half-life 45 days instead of 91 |
+| 15 | discard | 0.4492 | 0.4518 | 0.2932 | 0.2511 | 0.2592 | 0.5037 | 0.3103 | 1.0753 | robust fit: past rows' B3 residual winsorised at +-5 bp in the regression sums |
+| 16 | discard | 0.4491 | 0.4802 | 0.2922 | 0.2511 | 0.2564 | 0.5079 | 0.3081 | 1.0478 | finer maturity bins: 0.5y steps from 1 to 10y |
+| 17 | discard | 0.4472 | 0.4187 | 0.2971 | 0.2496 | 0.2615 | 0.5043 | 0.3130 | 1.0861 | smooth regression sums across neighbouring maturity bins (+0.5 each neighbour) |
+| 18 | keep | 0.4443 | 0.4236 | 0.2968 | 0.2465 | 0.2591 | 0.5031 | 0.3102 | 1.0707 | minimum rows per bin 250 -> 60 |
+| 19 | discard | 0.4404 | 0.4259 | 0.2952 | 0.2455 | 0.2563 | 0.5075 | 0.3077 | 1.0446 | finer maturity bins (0.5y to 10y), retried with MIN_N = 60 |
+| 20 | keep | 0.4362 | 0.4214 | 0.3002 | 0.2448 | 0.2555 | 0.5017 | 0.3076 | 1.0225 | overlay coefficients linear in maturity within each bin (z and z x years-above-bin-edge) |
+| 21 | discard | 0.4366 | 0.4223 | 0.2995 | 0.2451 | 0.2554 | 0.5020 | 0.3074 | 1.0244 | lambda linear in maturity within each bin (lambda + lambda' x years-above-bin-edge) |
+| 22 | discard | 0.4398 | 0.4222 | 0.3002 | 0.2477 | 0.2577 | 0.5015 | 0.3091 | 1.0402 | ridge 0.05 -> 0.10 with 8 overlay regressors |
+| 23 | discard | 0.4333 | 0.4212 | 0.3001 | 0.2419 | 0.2534 | 0.5032 | 0.3063 | 1.0073 | ridge 0.05 -> 0.02 with 8 overlay regressors |
+| 24 | discard | 0.4349 | 0.4219 | 0.2922 | 0.2427 | 0.2556 | 0.5007 | 0.3073 | 1.0238 | EWMA half-life 91 -> 60 days |
+| 25 | crash | NA | - | - | - | - | - | - | - | standardised ridge: alpha_j = RIDGE x (Z'KZ)_jj per column instead of mean diagonal |
+
+9 gardées, 14 rejetées, 2 plantages (7 : bug de type de date, refait en 8 ; 25 : matrice singulière quand un contrat
+est absent). Développement : 0,5060 → 0,4362 (−13,8 %), H = 5 jours : 0,9563 → 0,8426. Ratio de couverture moyen
+0,977 (B1 : 1,000) : pas d'alerte (seuil 0,9 × B1).
+
+Méthode finale (itération 20) : B3 × λ par classe de maturité restante (1 an jusqu'à 10 ans, puis 12, 15, 20, 25,
+30, 35), plus une surcouche ridge (α = 0,05 × moyenne de la diagonale) sur les mouvements des 4 futures en bp et ces
+mouvements × années au-delà de la borne de la classe. Estimation chaque jour sur les 24 mois précédents (end1 < t0),
+poids de demi-vie 91 jours, au moins 60 lignes par classe (sinon B3).
