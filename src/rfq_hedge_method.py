@@ -8,7 +8,7 @@ hedge(ev, hist) -> tableau (len(ev), 4) : nominal de FGBS, FGBM, FGBL, FGBX vend
 Interdits : paramètre propre à un titre ou à une date, indicatrice de calendrier, statistique sur tout le développement.
 
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
-la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 3 mois.
+la couverture B3 (en bp de DV01), réestimée au 1er de chaque mois sur les 24 mois précédents (end1 < 1er du mois), poids de demi-vie 3 mois.
 """
 from __future__ import annotations
 
@@ -27,27 +27,25 @@ def _bin(df: pd.DataFrame) -> np.ndarray:
     return np.digitize(df["years"].to_numpy(), BINS)
 
 
-def _daily(past: pd.DataFrame) -> pd.DataFrame:
-    """Sommes par (end1, classe) : Σ x·y, Σ x², n ; x = P&L de la couverture B3, y = P&L du titre, en bp de DV01."""
+def _fit(past: pd.DataFrame, m0: pd.Timestamp) -> dict:
+    k = 0.5 ** ((m0 - past["end1"]).dt.days.to_numpy() / HALF_LIFE)
     w = H.weights(past, "B3")
     y = (past["dprice1"] - past["fund1"]).to_numpy() / past["dv01"].to_numpy()
     x = np.where(w == 0, 0.0, w * past[[f"dF1_{k}" for k in K]].to_numpy()).sum(axis=1) / past["dv01"].to_numpy()
-    d = pd.DataFrame({"end1": past["end1"].to_numpy(), "bin": _bin(past), "xy": x * y, "xx": x * x, "n": 1})
-    return d.groupby(["end1", "bin"], as_index=False).sum()
+    out, bins = {}, _bin(past)
+    for b in np.unique(bins):
+        m = bins == b
+        if m.sum() >= 250:
+            out[b] = float((k[m] * x[m]) @ y[m] / ((k[m] * x[m]) @ x[m]))
+    return out
 
 
 def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
     w = H.weights(ev, "B3").copy()
-    agg = _daily(hist)
-    end, b = agg["end1"].to_numpy(), agg["bin"].to_numpy()
-    xy, xx, n = (agg[c].to_numpy() for c in ("xy", "xx", "n"))
-    eb = _bin(ev)
-    for d in ev["date"].unique():
-        m = (end < d) & (end >= np.datetime64(d - WINDOW))
-        k = 0.5 ** ((d - end[m]) / np.timedelta64(1, "D") / HALF_LIFE)
-        nb = np.bincount(b[m], n[m], minlength=len(BINS) + 1)
-        lam = np.bincount(b[m], k * xy[m], minlength=len(BINS) + 1) / np.bincount(b[m], k * xx[m], minlength=len(BINS) + 1)
-        rows = (ev["date"] == d).to_numpy()
-        g = np.where(nb >= 250, lam, 1.0)[eb[rows]]
-        w[rows] *= g[:, None]
+    month = ev["date"].dt.to_period("M").dt.start_time
+    for m0 in month.unique():
+        lam = _fit(hist[(hist["end1"] < m0) & (hist["end1"] >= m0 - WINDOW)], m0)
+        for b, g in lam.items():
+            m = (month == m0).to_numpy() & (_bin(ev) == b)
+            w[m] *= g
     return w
