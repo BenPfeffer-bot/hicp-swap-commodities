@@ -23,6 +23,7 @@ K = H.K
 WINDOW = pd.DateOffset(months=24)
 HALF_LIFE = 91.0  # jours
 RIDGE = 0.05      # α = RIDGE × moyenne de la diagonale de ZᵀKZ
+MIN_N = 60        # lignes dans la fenêtre pour estimer une classe, sinon B3
 BINS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 35, np.inf]
 
 
@@ -63,7 +64,7 @@ def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
         n = np.tensordot(m.astype(float), agg[:, :, 0], axes=1)
         rows = np.flatnonzero((ev["date"] == d).to_numpy())
         for b in np.unique(eb[rows]):
-            if n[b] < 250:
+            if n[b] < MIN_N:
                 continue
             s = S[b]
             lam = s[2] / s[1]
