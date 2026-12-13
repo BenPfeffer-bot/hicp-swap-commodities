@@ -8,7 +8,7 @@ hedge(ev, hist) -> tableau (len(ev), 4) : nominal de FGBS, FGBM, FGBL, FGBX vend
 Interdits : paramètre propre à un titre ou à une date, indicatrice de calendrier, statistique sur tout le développement.
 
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
-la couverture B3 (en bp de DV01), réestimée au 1er de chaque mois sur les 24 mois précédents (end1 < 1er du mois), poids de demi-vie 3 mois.
+la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 3 mois.
 Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = RIDGE × moyenne de la diagonale de ZᵀKZ) sur les
 mouvements des 4 futures en bp de leur CTD ; w_k += δ_k × DV01 titre / DV01 future k.
 """
@@ -34,31 +34,42 @@ def _u(df: pd.DataFrame) -> np.ndarray:
     return np.nan_to_num(df[[f"dF1_{k}" for k in K]].to_numpy() / df[[f"fdv01_{k}" for k in K]].to_numpy())
 
 
-def _fit(past: pd.DataFrame, m0: pd.Timestamp) -> dict:
-    k = 0.5 ** ((m0 - past["end1"]).dt.days.to_numpy() / HALF_LIFE)
+def _daily(past: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Par (end1, classe) : n, Σx², Σxy, Σzx (4), Σzy (4), Σzzᵀ (16) ; x = P&L de la couverture B3, y = P&L du titre (bp
+    de DV01), z = mouvements des futures en bp de leur CTD."""
     w = H.weights(past, "B3")
-    y = (past["dprice1"] - past["fund1"]).to_numpy() / past["dv01"].to_numpy()
-    x = np.where(w == 0, 0.0, w * past[[f"dF1_{k}" for k in K]].to_numpy()).sum(axis=1) / past["dv01"].to_numpy()
-    out, bins, u = {}, _bin(past), _u(past)
-    for b in np.unique(bins):
-        m = bins == b
-        if m.sum() >= 250:
-            lam = float((k[m] * x[m]) @ y[m] / ((k[m] * x[m]) @ x[m]))
-            z, r = u[m], y[m] - lam * x[m]
-            zkz = (z * k[m][:, None]).T @ z
-            delta = np.linalg.solve(zkz + RIDGE * np.trace(zkz) / len(K) * np.eye(len(K)), (z * k[m][:, None]).T @ r)
-            out[b] = (lam, delta)
-    return out
+    dv = past["dv01"].to_numpy()
+    y = (past["dprice1"] - past["fund1"]).to_numpy() / dv
+    x = np.where(w == 0, 0.0, w * past[[f"dF1_{k}" for k in K]].to_numpy()).sum(axis=1) / dv
+    z = _u(past)
+    cols = np.column_stack([np.ones(len(x)), x * x, x * y, z * x[:, None], z * y[:, None],
+                            (z[:, :, None] * z[:, None, :]).reshape(len(x), -1)])
+    days, di = np.unique(past["end1"].to_numpy(), return_inverse=True)
+    agg = np.zeros((len(days), len(BINS) + 1, cols.shape[1]))
+    np.add.at(agg, (di, _bin(past)), cols)
+    return days, agg
 
 
 def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
     w = H.weights(ev, "B3").copy()
-    month = ev["date"].dt.to_period("M").dt.start_time
-    for m0 in month.unique():
-        lam = _fit(hist[(hist["end1"] < m0) & (hist["end1"] >= m0 - WINDOW)], m0)
-        for b, (g, delta) in lam.items():
-            m = (month == m0).to_numpy() & (_bin(ev) == b)
-            fd = ev.loc[m, [f"fdv01_{k}" for k in K]].to_numpy()
-            add = delta[None, :] * ev.loc[m, "dv01_p"].to_numpy()[:, None] / fd
-            w[m] = g * w[m] + np.where(np.isfinite(fd), add, 0.0)
+    days, agg = _daily(hist)
+    eb, nk = _bin(ev), len(K)
+    fd = ev[[f"fdv01_{k}" for k in K]].to_numpy()
+    for d in ev["date"].unique():
+        dn = np.datetime64(d, "us")
+        m = (days < dn) & (days >= np.datetime64(d - WINDOW, "us"))
+        kd = np.where(m, 0.5 ** ((dn - days) / np.timedelta64(1, "D") / HALF_LIFE), 0.0)
+        S = np.tensordot(kd, agg, axes=1)          # classes × colonnes, pondéré
+        n = np.tensordot(m.astype(float), agg[:, :, 0], axes=1)
+        rows = np.flatnonzero((ev["date"] == d).to_numpy())
+        for b in np.unique(eb[rows]):
+            if n[b] < 250:
+                continue
+            s = S[b]
+            lam = s[2] / s[1]
+            zkz = s[3 + 2 * nk:].reshape(nk, nk)
+            delta = np.linalg.solve(zkz + RIDGE * np.trace(zkz) / nk * np.eye(nk), s[3 + nk:3 + 2 * nk] - lam * s[3:3 + nk])
+            r = rows[eb[rows] == b]
+            add = delta[None, :] * ev["dv01_p"].to_numpy()[r, None] / fd[r]
+            w[r] = lam * w[r] + np.where(np.isfinite(fd[r]), add, 0.0)
     return w
