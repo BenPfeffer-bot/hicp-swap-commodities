@@ -216,3 +216,120 @@ def test_cost_table_by_bucket_and_period_converts_cents_with_each_bond_dv01():
                 assert r[f"net_{case}_bp"] == pytest.approx(pnl - cost, rel=1e-4)
             assert r["be_cents"] == pytest.approx(100 * dv * pnl, rel=1e-4)  # spread en centimes qui annule le gain
     assert ("2-5y", "all") not in got.index
+
+
+def test_delayed_entry_waits_k_more_quotes_and_keeps_the_exit_rule():
+    d = pd.bdate_range("2026-01-01", periods=10)
+    x = pd.Series([0, 10, 12, 8, 3, 1, 0, 0, 0, 0], index=d, dtype=float)
+    z = pd.Series([0, 2.5, 2.0, 1.0, 0.5, -0.1, 0, 0, 0, 0], index=d)
+    assert R.backtest(x, z, delay=1) == [(d[1], d[3], d[6], -1.0, 8.0)]
+    assert R.backtest(x, z, delay=2) == [(d[1], d[4], d[6], -1.0, 3.0)]
+
+
+def hedge_panel():
+    """Cible 4,6 ans entre S 3,1 ans et L 8,7 ans. Écartés : jumeau vert de même échéance, 4 ans non coté en a,
+    titre de 1,5 an jamais recoté après l'entrée (jambe impossible à sortir)."""
+    a, m, e, e2 = pd.to_datetime(["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05"])
+    bonds = {  # isin: (coupon, années, rendements % en a, m, e, e2, carry 3 mois en a)
+        "I": (2.0, 4.6, [2.50, 2.45, 2.40, 2.41], 3.0),
+        "G": (2.0, 4.6, [2.60, 2.60, 2.60, 2.60], 0.0),
+        "F": (1.0, 4.0, [np.nan, 2.30, 2.30, 2.30], 0.0),
+        "S": (0.5, 3.1, [2.20, 2.20, 2.21, 2.22], 1.0),
+        "L": (2.5, 8.7, [2.80, 2.83, np.nan, 2.86], 2.0),
+        "X": (0.0, 1.5, [2.00, np.nan, np.nan, np.nan], 0.0),
+    }
+    rows = [(d, k, c, d + pd.DateOffset(days=round(365.25 * yrs)), yrs, y, carry)
+            for k, (c, yrs, ys, carry) in bonds.items() for d, y in zip((a, m, e, e2), ys)]
+    p = pd.DataFrame(rows, columns=["date", "isin", "coupon", "maturity", "years", "yield", "carry_bp"])
+    p["maturity"] = p.groupby("isin")["maturity"].transform("first")
+    return p, (a, m, e, e2)
+
+
+def test_hedge_is_the_dv01_and_maturity_neutral_barbell_of_the_two_quoted_neighbours():
+    p, (a, m, e, e2) = hedge_panel()
+    bt = pd.DataFrame({"kind": "bond", "series": ["I"], "signal": [a], "entry": [a], "exit": [e], "side": [-1.0],
+                       "pnl_bp": [10.0]})
+    h = R.hedge(bt, p).iloc[0]
+    wL = (4.6 - 3.1) / (8.7 - 3.1)
+    wS = 1 - wL
+    assert (h["S"], h["L"], h["one_leg"]) == ("S", "L", False)
+    assert (h["w_S"], h["w_L"]) == pytest.approx((wS, wL))
+    s_a = 100 * (2.50 - wS * 2.20 - wL * 2.80)
+    s_e = 100 * (2.40 - wS * 2.21 - wL * 2.86)  # L sans cotation en e : sa cotation valide suivante (e2)
+    assert h["gross_bp"] == pytest.approx(-1 * (s_e - s_a))
+    assert h["carry_bp"] == pytest.approx(1 * (3.0 - wS * 1.0 - wL * 2.0) * 2 / 63)  # 2 cotations tenues (m, e)
+    q = p[p["date"] == a].set_index("isin")
+    bpc = {k: 1 / (clean_at_yield(q.loc[k, "coupon"], q.loc[k, "maturity"], a, q.loc[k, "yield"] - 0.005)
+                   - clean_at_yield(q.loc[k, "coupon"], q.loc[k, "maturity"], a, q.loc[k, "yield"] + 0.005))
+           for k in "ISL"}  # bp de rendement par centime de prix
+    w = {"I": 1.0, "S": wS, "L": wL}
+    bucket = {"I": "2-5y", "S": "2-5y", "L": "5-10y"}
+    assert h["bucket"] == "2-5y"
+    assert h["cpc_bp"] == pytest.approx(sum(w[k] * bpc[k] for k in w), rel=1e-4)
+    for case in ("low", "high"):
+        cost = sum(w[k] * R.COST_CENTS.loc[bucket[k], case] * bpc[k] for k in w)
+        assert h[f"cost_{case}_bp"] == pytest.approx(cost, rel=1e-4)
+
+
+def test_hedge_with_one_neighbour_uses_it_alone_and_a_leg_never_requoted_drops_the_trade():
+    p, (a, m, e, e2) = hedge_panel()
+    p = p[p["isin"].isin(["X", "S", "L"])]
+    bt = pd.DataFrame({"kind": "bond", "series": ["S", "X", "L"], "signal": a, "entry": a, "exit": [e, e2, e],
+                       "side": [1.0, 1.0, -1.0], "pnl_bp": 0.0})
+    h = R.hedge(bt, p).set_index("series")
+    # S : X (1,5 an) sous lui, L au-dessus ; X : rien sous lui, L seul ; L : rien au-dessus, S seul
+    assert h.loc["X", ["L", "w_L", "w_S", "one_leg"]].tolist() == ["L", 1.0, 0.0, True]
+    assert h.loc["X", "gross_bp"] == pytest.approx(np.nan, nan_ok=True)  # X jamais recoté après a : écarté
+    assert h.loc["L", ["S", "w_S", "one_leg"]].tolist() == ["S", 1.0, True]
+    assert h.loc["L", "gross_bp"] == pytest.approx(-1 * 100 * ((2.86 - 2.21) - (2.80 - 2.20)))
+    assert not h.loc["S", "one_leg"] and np.isnan(h.loc["S", "gross_bp"])  # jambe X jamais recotée
+
+
+def test_nw_test_is_the_one_sided_t_with_bartlett_two_lags():
+    x = np.array([1.0, -0.5, 2.0, 0.3, 1.1, -0.2, 0.8, 1.5])
+    u, n = x - x.mean(), len(x)
+    g = lambda k: (u[k:] * u[:n - k]).sum() / n  # noqa: E731
+    lrv = g(0) + 2 * (2 / 3 * g(1) + 1 / 3 * g(2))
+    mean, se, t, p = R.nw_test(x)
+    assert (mean, se, t) == pytest.approx((x.mean(), np.sqrt(lrv / n), x.mean() / np.sqrt(lrv / n)))
+    from scipy import stats
+    assert p == pytest.approx(stats.t.sf(t, n - 1))
+
+
+def synthetic_hedged(seed=0):
+    """Une tranche qui paie, une qui perd même au coût bas, trois de bruit ; 2 trades par mois sur 48 mois."""
+    rng = np.random.default_rng(seed)
+    months = pd.date_range("2022-01-03", periods=48, freq="MS") + pd.Timedelta(days=2)
+    level = {"1-2y": 20.0, "2-5y": -20.0, "5-10y": 0.0, "10-15y": 0.0, "15y+": 0.0}
+    rows = []
+    for b, mu in level.items():
+        for d in months:
+            for _ in range(2):
+                g = mu + rng.normal()
+                rows.append((b, d, g, 0.5, 0.5, 5.0, 0.3, False))
+    h = pd.DataFrame(rows, columns=["bucket", "entry", "gross_bp", "cost_low_bp", "cpc_bp", "cost_high_bp", "carry_bp",
+                                    "one_leg"])
+    h.loc[h.index[:6], "one_leg"] = True
+    return h
+
+
+def test_hedged_table_gives_verdicts_under_holm_and_the_break_even_in_cents_per_leg():
+    h = synthetic_hedged()
+    t = R.hedged_table(h)
+    assert t.loc["1-2y", "verdict"] == "paie" and t.loc["2-5y", "verdict"] == "ne paie pas"
+    assert set(t.loc[["5-10y", "10-15y", "15y+"], "verdict"]) == {"non démontré"}
+    g = h[h["bucket"] == "1-2y"].groupby(h["entry"].dt.to_period("M"))
+    assert t.loc["1-2y", "months"] == 48 and t.loc["1-2y", "trades"] == 96
+    assert t.loc["1-2y", "gross_bp"] == pytest.approx(g["gross_bp"].mean().mean())
+    assert t.loc["1-2y", "net_high_bp"] == pytest.approx(g["gross_bp"].mean().mean() - 5.0)
+    be = g["gross_bp"].mean().mean() / 0.5  # brut / (bp par centime, Σ sur les jambes) : centimes par jambe
+    assert t.loc["1-2y", "be_cents"] == pytest.approx(be)
+    assert t.loc["1-2y", "be_lo"] < be < t.loc["1-2y", "be_hi"]
+    assert t.loc["1-2y", "one_leg"] == pytest.approx(6 / 96)
+    assert (t["p_pays_holm"] >= t["p_pays"]).all() and t["p_pays_holm"].max() <= 1
+
+
+def test_forward_tracking_length_is_the_80_percent_power_rule():
+    x = pd.Series([1.0, 3.0, 2.0, 0.0])
+    assert R.n_months(x) == pytest.approx((2.49 * x.std() / x.mean()) ** 2)
+    assert np.isnan(R.n_months(-x))
