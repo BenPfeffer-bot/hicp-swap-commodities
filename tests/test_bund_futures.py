@@ -82,12 +82,12 @@ FOAT SI 20270908 PS;FR0014018YR0;3.700000;25.11.2036;0.840646
 """
 
 # BBSSY au 2026-12-11 (règlement 2026-12-15) : prix clean (KCP) et prix sale (KDP) des quatre titres encore dans leur
-# premier coupon, long. Leur coupon couru publié donne la date de début d'intérêts. BU2Z064 paie ce coupon le
-# 15/02/2027, avant les livraisons de 2027 : son facteur est alors régulier.
-BBSSY = {"DE000BU2Z064": (98.370, 101.0714, "2026-01-09"),
-         "DE000BU2Z072": (98.910, 100.2086, "2026-07-10"),
-         "DE000BU25075": (99.710, 100.8621, "2026-07-23"),
-         "DE000BU22155": (100.065, 100.6239, "2026-10-08")}
+# premier coupon, long. Leur coupon couru publié donne le début des intérêts et la date du premier coupon. BU2Z064
+# paie ce coupon le 15/02/2027, avant les livraisons de 2027 : son facteur est alors régulier.
+BBSSY = {"DE000BU2Z064": (98.370, 101.0714, "2026-01-09", "2027-02-15"),
+         "DE000BU2Z072": (98.910, 100.2086, "2026-07-10", "2027-08-15"),
+         "DE000BU25075": (99.710, 100.8621, "2026-07-23", "2027-10-08"),
+         "DE000BU22155": (100.065, 100.6239, "2026-10-08", "2027-12-13")}
 D = pd.Timestamp("2026-12-11")
 
 
@@ -101,10 +101,10 @@ def test_factor_table_parses_product_delivery_and_maturity():
 
 @pytest.mark.parametrize("isin", sorted(BBSSY))
 def test_interest_start_is_read_from_published_accrued(isin):
-    clean, dirty, start = BBSSY[isin]
+    clean, dirty, start, first = BBSSY[isin]
     fx = F.factors(io.StringIO(EUREX))
     r = fx[fx["isin"] == isin].iloc[0]
-    assert F.interest_start(r["coupon"], r["maturity"], D, dirty - clean) == pd.Timestamp(start)
+    assert F.interest_start(r["coupon"], r["maturity"], D, dirty - clean) == (pd.Timestamp(start), pd.Timestamp(first))
 
 
 def test_interest_start_is_none_for_a_regular_coupon():
@@ -114,11 +114,22 @@ def test_interest_start_is_none_for_a_regular_coupon():
 
 def test_conversion_factors_equal_eurex_published_to_1e6():
     fx = F.factors(io.StringIO(EUREX))
-    start = {i: pd.Timestamp(s) for i, (_, _, s) in BBSSY.items()}
+    start = {i: (pd.Timestamp(s), pd.Timestamp(f)) for i, (_, _, s, f) in BBSSY.items()}
     got = [F.conversion_factor(r.coupon, r.maturity, r.delivery, F.notional(r.contract), start.get(r.isin))
            for r in fx.itertuples()]
     err = np.abs(np.array(got) - fx["cf"].to_numpy())
     assert err.max() < 1e-6, fx.assign(err=err).sort_values("err").tail(5)
+
+
+def test_short_first_coupon_paid_before_delivery_gives_a_regular_factor():
+    # 2,5 % 15/02/2037, intérêts depuis le 10/11/2026, premier coupon court le 15/02/2027 : à la livraison de mars,
+    # le dernier coupon est le 15/02/2027, pas le début des intérêts.
+    c, mat = 2.5, pd.Timestamp("2037-02-15")
+    irregular = F.interest_start(c, mat, D, c * 35 / 365)  # couru publié au règlement du 15/12/2026
+    assert irregular == (pd.Timestamp("2026-11-10"), pd.Timestamp("2027-02-15"))
+    for dd in ("2027-03-10", "2027-06-10"):
+        assert F.conversion_factor(c, mat, pd.Timestamp(dd), 6.0, irregular) == F.conversion_factor(
+            c, mat, pd.Timestamp(dd), 6.0)
 
 
 def basis_inputs(repo=2.0):

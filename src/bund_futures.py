@@ -55,14 +55,14 @@ def factors(src) -> pd.DataFrame:
                          "cf": t["cf"].astype(float)})
 
 
-def conversion_factor(c: float, mat: pd.Timestamp, dd: pd.Timestamp, nc: float, start: pd.Timestamp | None = None) -> float:
-    """Formule Eurex pour les titres EUR à coupon annuel (notations de la fiche Eurex). start = début des intérêts d'un
-    premier coupon irrégulier, sinon None."""
+def conversion_factor(c: float, mat: pd.Timestamp, dd: pd.Timestamp, nc: float, irregular: tuple | None = None) -> float:
+    """Formule Eurex pour les titres EUR à coupon annuel (notations de la fiche Eurex). irregular = (début des intérêts,
+    date du premier coupon) d'un premier coupon irrégulier, sinon None."""
     n = mat.year - dd.year + 1
     while (ncd := mat - pd.DateOffset(years=n)) <= dd:
         n -= 1
     n1, n2 = ncd - pd.DateOffset(years=1), ncd - pd.DateOffset(years=2)
-    lcd = start if start is not None and start > n2 else n1  # premier coupon encore à venir : début des intérêts
+    lcd = irregular[0] if irregular and irregular[1] >= ncd else n1  # 1er coupon encore à venir : début des intérêts
     de, di = (n1 - dd).days, (n1 - lcd).days
     act1 = (ncd - n1).days if de < 0 else (n1 - n2).days
     act2 = (ncd - n1).days if di < 0 else (n1 - n2).days
@@ -71,18 +71,19 @@ def conversion_factor(c: float, mat: pd.Timestamp, dd: pd.Timestamp, nc: float, 
         - c / 100 * (di / act2 - de / act1)
 
 
-def interest_start(c: float, mat: pd.Timestamp, d: pd.Timestamp, accrued: float) -> pd.Timestamp | None:
-    """Début des intérêts d'un premier coupon irrégulier, depuis le coupon couru publié (sale − clean) à la séance d ;
-    None si le couru est régulier à une demi-journée près."""
+def interest_start(c: float, mat: pd.Timestamp, d: pd.Timestamp, accrued: float) -> tuple | None:
+    """(début des intérêts, date du premier coupon) d'un premier coupon irrégulier, depuis le coupon couru publié
+    (sale − clean) à la séance d ; None si le couru est régulier à une demi-journée près."""
     cd = R.coupon_dates(mat)
     s = np.datetime64(B._settle(d).date())
     ai = R.flows(c, cd, B._settle(d))[2]
     if c == 0 or abs(accrued - ai) < c / 730:
         return None
     i = np.searchsorted(cd, s, side="right")
+    # shortcut: premier coupon = coupon suivant le règlement ; faux avant le 1er anniversaire d'un premier coupon long.
     # couru en trop (premier coupon long) : sur la quasi-période précédente ; en moins (court) : sur la période en cours
     period = (cd[i - 1] - cd[i - 2] if accrued > ai else cd[i] - cd[i - 1]).astype(float)
-    return pd.Timestamp(cd[i - 1]) - pd.Timedelta(days=round((accrued - ai) / c * period))
+    return pd.Timestamp(cd[i - 1]) - pd.Timedelta(days=round((accrued - ai) / c * period)), pd.Timestamp(cd[i])
 
 
 def _row(c, mat, d, dd, clean, dirty, settle, k, r):
@@ -177,7 +178,8 @@ def _load() -> list[pd.DataFrame] | None:
 
 
 def starts(fx: pd.DataFrame, px: pd.DataFrame) -> dict:
-    """isin -> début des intérêts du premier coupon irrégulier, depuis la dernière cotation BBSSY avec prix sale."""
+    """isin -> (début des intérêts, premier coupon) d'un premier coupon irrégulier, depuis la dernière cotation BBSSY
+    avec prix sale."""
     last = px.dropna(subset=["dirty"]).sort_values("date").groupby("isin").tail(1).merge(fx.drop_duplicates("isin"))
     return {r.isin: s for r in last.itertuples()
             if (s := interest_start(r.coupon, r.maturity, r.date, r.dirty - r.clean)) is not None}
@@ -193,7 +195,8 @@ def cmd_check() -> int:
     fx["mine"] = [conversion_factor(r.coupon, r.maturity, r.delivery, notional(r.contract), st.get(r.isin))
                   for r in fx.itertuples()]
     fx["err"] = (fx["mine"] - fx["cf"]).abs()
-    print(f"Premier coupon irrégulier (couru BBSSY) : { {k: str(v.date()) for k, v in st.items()} }")
+    print(f"Premier coupon irrégulier (couru BBSSY), début des intérêts → 1er coupon : "
+          f"{ {k: f'{a.date()} → {b.date()}' for k, (a, b) in st.items()} }")
     print(fx.groupby("contract")["err"].agg(n="size", max_err="max", ok=lambda e: (e < 1e-6).sum()).to_string())
     return 0 if fx["err"].max() < 1e-6 else 1
 
@@ -209,6 +212,8 @@ def cmd_basis() -> int:
     print(f"écrit {OUT.relative_to(B.ROOT)} ({len(b)} lignes, {b['date'].min().date()} → {d.date()})")
     print(f"\nBase au {d.date()} : settle Eurex, prix BBSSY, repo €STR {t['repo'].iloc[0]:.3f} % ; gross, carry, net en "
           "points pour 100 ; repo implicite ACT/360 ; * = CTD")
+    print("Prix BBSSY non synchrones avec le settlement de 17:15 : le niveau de net et implied_repo n'est pas "
+          "exécutable, le classement dans un panier l'est davantage (docs/bund-futures.md).")
     t = t.assign(ctd=np.where(t["ctd"], "*", ""), delivery=t["delivery"].dt.date, maturity=t["maturity"].dt.date)
     cols = ["contract", "delivery", "settle", "isin", "coupon", "maturity", "cf", "clean", "gross", "carry", "net",
             "implied_repo", "ctd"]
