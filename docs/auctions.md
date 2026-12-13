@@ -32,6 +32,10 @@ titre et mesure.
 - Instruments : DE `bund`, `bobl`, `schatz`, `bubill`, `green`, `ilb` ; ES `bono`, `obligacion`, `bono_ei` (toutes
   les fiches « indexadas »), `letra`. Les 2 lignes `USD-Bond` du XLSX DE sont écartées (montants en USD).
 - Instantané `data/snapshots/auction_observations.csv` (forme partagée, `SOURCES.toml`).
+- Le Tesoro publie 5 adjudications sous deux fiches identiques (2018-2023) : le doublon identique est retiré, un
+  doublon aux chiffres différents ferait échouer `check_frame`. Une fiche (2015-07-16) a un cover ratio publié (1,57)
+  différent de demandé / alloué (1,52) : gardé tel que publié, signalé par `build`.
+- DE : une ligne OH de Bubill (2025-05-13) a un volume de −500 M€ : gardée telle que publiée (hors étude).
 
 ### available_at
 
@@ -86,3 +90,25 @@ après ? Le mouvement dépend-il de la qualité de l'adjudication ?
   l'adjudication, ce qui convient au redressement et exclut T de la concession.
 - Prix DE publiés à 0,01 : le tail est discret (souvent 0 ou 0,01 point).
 - Fenêtres qui se chevauchent entre adjudications rapprochées du même segment : d'où Newey-West, pas un t naïf.
+
+## Résultats du run du 2026-12-13 (exploratoire)
+
+Un seul lancement, sur le protocole ci-dessus (commité avant). `bund_rv` reconstruit le même jour (118 titres).
+
+| mesure | instrument | n | moyenne (bp) | t NW |
+|---|---|---|---|---|
+| concession | bobl | 93 | 0,12 | 0,57 |
+| concession | bund | 422 | 0,13 | 1,98 |
+| concession | schatz | 67 | 0,01 | 0,05 |
+| concession | toutes | 582 | 0,12 | 1,79 |
+| redressement | bobl | 112 | −0,27 | −1,84 |
+| redressement | bund | 456 | −0,08 | −1,51 |
+| redressement | schatz | 91 | −0,43 | −1,59 |
+| redressement | toutes | 659 | −0,16 | −2,74 |
+
+- Le signe va dans le sens attendu (dégradation avant, redressement après), mais l'ordre de grandeur est de 0,1 à
+  0,4 bp, sous le bid-offer bas de `bund_rv` (0,5 à 2 centimes) : rien de négociable à ce stade.
+- Régressions groupées : aucun régresseur n'a |t| > 2 (concession : `bid_offer` −0,03, `tail_bp` 0,28,
+  `retained_share` 0,54 ; redressement : 0,10, −0,98 (t −1,84), 1,38).
+- Couverture : 754 adjudications du protocole depuis 2015, 582 avec concession et 659 avec redressement ; 35 % à 41 %
+  de couverture en 2015, plus de 90 % depuis 2023 (survivance BBSSY).
