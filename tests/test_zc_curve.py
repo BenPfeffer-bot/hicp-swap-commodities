@@ -138,3 +138,17 @@ def test_snapshots_have_observation_shape(tmp_path):
         assert list(df.columns) == ["series_id", "ref_period", "value", "available_at", "source_key", "vintage", "sha256"]
         assert len(df) == 1 and str(pd.to_datetime(df["available_at"]).dt.tz) == "UTC"
         assert sources[df["source_key"].iloc[0]]["sha256"] == hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def test_iota_sensitivity_shifts_spot_pillars_one_for_one():
+    months = pd.date_range("2000-01-01", "2026-12-01", freq="MS")
+    fix = pd.Series(100 * np.exp(0.0015 * np.arange(len(months))), index=months)
+    cp = pd.DataFrame({"date": pd.to_datetime(["2026-11-26", "2026-11-27"]), 1: 1.0, 2: 1.5, 5: 2.0, 10: 2.5,
+                       "lo": 0.5, "hi": 20.0})
+    t = Z.iota_sensitivity(cp, fix)
+    assert list(t.index) == list(Z.IOTA_GRID_BP) and list(t.columns) == list(Z.IOTA_SERIES)
+    base = Z.build(cp.tail(1), fix).set_index("series_id")["value"]
+    assert t.loc[0].to_dict() == base[list(Z.IOTA_SERIES)].to_dict()
+    for p in Z.PILLARS:
+        assert t[f"zc_synth_hicpxt_{p}y"].to_numpy() == pytest.approx(base[f"zc_synth_hicpxt_{p}y"] - np.array(Z.IOTA_GRID_BP) / 100)
+    assert (t["fwd_synth_hicpxt_5y5y"].diff().dropna() < 0).all()

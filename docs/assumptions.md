@@ -74,6 +74,24 @@ Limites :
 - Le facteur de rebasage utilise la moyenne 2025, connue seulement en 2026 : il ne touche que le niveau des `index_*`, pas les taux, forwards ni carry. Au raccord, la variation de janvier 2026 vaut −58,5 bp contre −59,8 bp dans la série actuelle (arrondis du changement de base).
 - Prime de liquidité cash contre swap, convexité et indexation quotidienne des Bund€i ne sont pas modélisées au-delà de ι.
 
+### Sensibilité à ι (plan C3)
+
+ι vaut 0 faute de cotation de swap : rien ne le calibre. Pour voir ce qui en dépend, la grille est fixée avant tout calcul : ι ∈ {−30, −20, −10, 0, +10, +20, +30} bp, la même valeur à chaque pilier. Symétrique parce que ni le signe ni la taille de l'écart swap − cash ne sont observés ici ; ±30 bp couvre une prime de liquidité de quelques dizaines de bp ; le pas de 10 bp montre si l'effet est linéaire. Le code soustrait ι du point mort cash (étape 2) : ι > 0 baisse la courbe, autrement dit ι = cash − swap, malgré le libellé « swap − cash » de l'étape 2 et de `IOTA_BP`.
+
+Commande : `python -m src.zc_curve iota` (dernier jour de `bond_level.parquet`, n'écrit rien ; `build` est inchangé). Le 2026-12-10, niveau à ι = 0 (%) puis écart à ι = 0 (bp) :
+
+| ι (bp) | 1y | 2y | 5y | 10y | 1y1y | 5y5y |
+|---|---|---|---|---|---|---|
+| −30 | +30,00 | +30,00 | +30,00 | +30,00 | +30,00 | +30,00 |
+| −20 | +20,00 | +20,00 | +20,00 | +20,00 | +20,00 | +20,00 |
+| −10 | +10,00 | +10,00 | +10,00 | +10,00 | +10,00 | +10,00 |
+| 0 | 2,098 | 2,098 | 2,072 | 2,070 | 2,098 | 2,069 |
+| +10 | −10,00 | −10,00 | −10,00 | −10,00 | −10,00 | −10,00 |
+| +20 | −20,00 | −20,00 | −20,00 | −20,00 | −20,00 | −20,00 |
+| +30 | −30,00 | −30,00 | −30,00 | −30,00 | −30,00 | −30,00 |
+
+Lecture : ι passe un pour un dans les piliers, exactement par construction (zc_p = point mort cash − ι_p à pilier entier), et dans les forwards à l'ordre 1 : sur les 3 205 dates de 2014-04 à 2026-12, à ι = ±30 bp, l'écart à −ι reste sous 0,013 bp pour le 1y1y et 0,002 bp pour le 5y5y. Un ι parallèle ne change donc pas la pente et déplace tout le niveau. Le carry 1 mois, lui, bouge d'environ −ι/(12·p) : le mois qui entre dans la fenêtre court au taux déplacé (au plus 2,7 bp sur le 1y, 1,4 sur le 2y, 0,5 sur le 5y et 0,3 sur le 10y à ι = ±30 bp sur l'historique). Toute lecture d'un niveau de la courbe synthétique porte cette incertitude de ±ι ; les variations dans le temps n'en dépendent pas tant que ι est constant.
+
 ## Nominaux EGB (étape 3)
 
 Code : `src/egb.py`, commandes `python -m src.egb fetch` puis `python -m src.egb build` (après `breakeven fetch`, qui télécharge déjà les paramètres Svensson de la Bundesbank).
