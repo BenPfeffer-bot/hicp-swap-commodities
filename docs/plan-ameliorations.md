@@ -146,3 +146,5 @@ Deux formes comparées :
 - **D5** — Export manuel AFT pour un point mort FR : oui ou non.
 - **D6** — Commit de `git rm --cached` sur les 3 parquets.
 - **D7** — Arrêter le ML quotidien au profit du test prospectif gelé (R1). **Tranché le 2026-12-11 : oui.** ML hors CI et hors `reproduce.sh`, code et tests gardés (`pytest -m ml`), tag local `research-frozen`.
+
+Décisions d'architecture : `docs/adr/` (une ADR par changement de structure, statut « proposé » jusqu'au merge).
