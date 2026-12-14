@@ -108,7 +108,7 @@ Le 10 ans du Banco de España est le rendement de référence : sa moyenne mensu
 - Snapshot `data/snapshots/ea_curve_observations.csv` (clé `ecb_nominal_ea`) : `ea_zc_{T}y` (% continu) et `ea_par_{T}y` (% annuel), mêmes piliers et formules que la courbe Bund.
 - Spreads quotidiens (bp, sur les taux au pair, jours communs), ajoutés à `egb_spreads` : `spread_ea_aaa_{T}y` = toutes notations − AAA BCE, `spread_ea_de_{T}y` = toutes notations − Bund Bundesbank (T ∈ PILLARS), `spread_es_ea_{5,10}y` = rendement ES Banco de España − toutes notations. `available_at` = la plus tardive des publications d'entrée (BCE, ou BdE pour l'Espagne).
 
-
+### Comparaison à des cotations de titres
 `python -m src.egb compare <cotations.csv> [<sortie.csv>]` (fonctions `compare_quotes`, `error_table`) mesure l'écart de la courbe à des cotations quelconques.
 - Entrée : CSV `date, bond_id, maturity, coupon` et `price` (clean) ou `yield` (ISMA annuel, %). Émetteur = deux premières lettres de l'ISIN. Coupon annuel, règlement `breakeven._settle` (T+2 jours ouvrés), coupon couru act/act.
 - Modèle : flux actualisés sur la courbe Svensson Bundesbank de la date même (estimation de fin de journée, pas de courbe : NaN), convertis en rendement ISMA ; hors DE, plus le dernier `spread_{pays}_de_10y*` mensuel BCE disponible avant minuit UTC de la date (sinon NaN). Le spread 10 ans est appliqué à toutes les maturités : sur la partie courte, l'erreur hors DE mesure surtout cette approximation.

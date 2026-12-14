@@ -98,6 +98,7 @@ def ea_spreads(ea: pd.DataFrame, aaa: pd.DataFrame, bund: pd.DataFrame, bde: pd.
     frames = []
     for name, other in (("ea_aaa", aaa), ("ea_de", bund)):
         m = _par(ea).merge(_par(other), on=["date", "tenor"], suffixes=("", "_b"))
+        # heure BCE seule : midi J+1 TARGET vient toujours après la Bundesbank (minuit Berlin J+1, write_observations)
         frames.append(pd.DataFrame({"date": m["date"], "series_id": f"spread_{name}_" + m["tenor"].astype(str) + "y",
                                     "value": 100 * (m["value"] - m["value_b"]), "available_at": ecb_available_at(m["date"])}))
     es = es_spreads(bde, ea, "ea")
