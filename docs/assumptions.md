@@ -205,3 +205,15 @@ Résultat H1 (BBSSY au 2026-12-11, premier calcul couvert, tête bd1baad ; sorti
 - Suivi F1 : μ = −0,07 bp par mois sur le 1-2 ans net bas, donc n_mois sans objet (`N_MOIS = nan`) ; `--track` le dit et ne conclura jamais.
 - Diagnostics : entrée retardée de 1 ou 2 cotations, mêmes verdicts (1-2 ans net bas +0,02 et +0,03 bp, non démontré ; les quatre autres ne paient pas). Par année, net bas négatif chaque année de 2015 à 2026 (−0,21 à −0,53 bp par trade). Exploratoire (entrées avant 2021-07-01) : les cinq tranches « ne paient pas ».
 - Trades écartés (colonne `dropped`) : 18 du 1-2 ans (6 %) et 1 en 5-10 ans. Raison, vérifiée par un calcul ponctuel hors commande (dernière cotation valide de chaque jambe avant la sortie) : pour les 18, la jambe S est à 0,93-1,00 an de son échéance à la sortie, donc hors panneau ; le 5-10 ans est le 2022-06-16, jour sans autre cotation valide. Tous dans la seule tranche « non démontré ». Choisir S parmi les titres encore à plus d'un an à a + 20 cotations les garderait : ce serait un nouvel essai, à inscrire d'abord dans `docs/specs-tried.md`.
+
+## Futures Bund Eurex
+
+Hypothèses détaillées dans `docs/bund-futures.md` (« Formules », « Limites ») : facteur de conversion selon la formule Eurex à coupon annuel, début des intérêts déduit du couru BBSSY ; repo = €STR pris comme GC ; prix BBSSY et settlement Eurex non synchrones, donc base nette et repo implicite non exécutables ; pas d'option de livraison ; historique limité aux ≈ 53 séances qu'Eurex garde.
+
+## Adjudications EGB
+
+Hypothèses détaillées dans `docs/auctions.md` (« available_at », « Ce qui n'est pas en v1 », « Pièges connus ») : `available_at` fixé par règle (DE 12:00 Berlin, ES 13:00 Madrid) faute de relevé en direct ; ES sans ISIN (échéance + coupon) ; doublons et ratios publiés gardés tels que publiés ; étude de concession exploratoire, sous biais de survie BBSSY.
+
+## Couverture RFQ en futures
+
+Hypothèses détaillées dans `docs/rfq-hedge.md` (« Choix d'application du protocole », « Limites ») : futures de développement synthétiques (CTD / facteur, base nette nulle, pas d'option de switch) ; financement et repo au zéro Svensson 3 mois ; cotations filtrées comme `bund_rv` ; biais de survie BBSSY ; ni coût d'exécution ni appels de marge ; test 2023-2026 lu une seule fois.
