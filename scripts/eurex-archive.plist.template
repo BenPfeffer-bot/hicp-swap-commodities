@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Gabarit, non installé. Archive quotidienne Eurex + BBSSY + €STR (src/eurex_archive.py), du lundi au vendredi à
+     18:45 heure locale (Paris sur le Studio), après le settlement Eurex de 17:15. Remplacer __REPO__ (checkout de main,
+     pas un worktree jetable), __HOME__ et __UV__ (`which uv`), puis :
+     cp scripts/eurex-archive.plist.template ~/Library/LaunchAgents/com.hsc.eurex-archive.plist
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hsc.eurex-archive.plist
+     Un Mac en veille à 18:45 lance le job au réveil. Code de sortie 1 = une source a échoué (nommée dans le log). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.hsc.eurex-archive</string>
+  <key>WorkingDirectory</key><string>__REPO__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__UV__</string><string>run</string><string>python</string><string>-m</string><string>src.eurex_archive</string><string>daily</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>HSC_ARCHIVE_DIR</key><string>__HOME__/Data/hsc-archive</string></dict>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>18</integer><key>Minute</key><integer>45</integer></dict>
+    <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>18</integer><key>Minute</key><integer>45</integer></dict>
+    <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>18</integer><key>Minute</key><integer>45</integer></dict>
+    <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>18</integer><key>Minute</key><integer>45</integer></dict>
+    <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>18</integer><key>Minute</key><integer>45</integer></dict>
+  </array>
+  <key>StandardOutPath</key><string>__HOME__/Data/hsc-archive-daily.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Data/hsc-archive-daily.log</string>
+</dict>
+</plist>

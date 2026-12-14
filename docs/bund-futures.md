@@ -47,10 +47,41 @@ au lieu de les remplacer, un fetch régulier accumule l'historique. Les historiq
 
 - `check`, sur la table Eurex du 2026-12-13 : 40 facteurs sur 40 identiques à 1e-6 près (écart maximal 4,7e-7 ;
   FGBS 10, FGBM 10, FGBL 5, FGBX 15). Les mêmes formules redonnent aussi les 28 facteurs OAT, OAT moyen terme, Bono
-  et EU bonds de la table (`tests/test_bund_futures.py`, 68 lignes au total). Les BTP (coupon semestriel) et le
-  CONF (CHF) suivent d'autres formules et ne sont pas couverts.
+  et EU bonds de la table (`tests/test_bund_futures.py`, 68 lignes au total). Les BTP (coupon semestriel) suivent
+  la formule Eurex propre aux BTP, codée dans `src/eurex_archive.py` (section suivante) ; le CONF (CHF) n'est pas
+  couvert.
 - Sans le début des intérêts, quatre facteurs (BU2Z072 H27 et M27, BU25075 H27, BU22155 H27) s'écartent de 3e-5 à
   2,4e-4. BU2Z064 n'est pas touché : son premier coupon tombe le 15/02/2027, avant les livraisons de 2027.
+
+## Archive quotidienne (`src/eurex_archive.py`)
+
+```
+uv run python -m src.eurex_archive daily    # dernière séance + settlements des séances encore servies, code 1 si une source échoue
+uv run python -m src.eurex_archive check    # facteurs de la dernière table archivée recalculés, code 1 si un écart ≥ 1e-6
+uv run python -m src.eurex_archive verify   # sha256 de chaque fichier contre le manifeste
+```
+
+- Contenu : réponses brutes, par séance, de la table Eurex des livrables et facteurs, des statistiques Eurex (settlement)
+  de FGBS, FGBM, FGBL, FGBX, FOAT (Euro-OAT), FBTP et FBTS (Euro-BTP long et court), FBON (Euro-Bono), des prix BBSSY
+  (`D.KCP+KDP+REN.EUR...A`, 10 derniers jours) et de l'€STR (10 derniers jours). `manifest.csv` : séance, fichier,
+  sha256, octets, heure de relevé UTC.
+- Ajout seul et idempotent : un fichier au manifeste n'est ni retéléchargé ni réécrit (écriture par lien atomique,
+  fichiers en lecture seule) ; relancer le même jour ne change rien. Une source en échec est nommée, code de sortie 1,
+  les autres sont gardées et la relance ne reprend que le manquant. Chaque `daily` recopie aussi les settlements des
+  séances qu'Eurex sert encore et que l'archive n'a pas : un jour manqué se rattrape tant qu'il reste dans les ≈ 53
+  séances d'Eurex.
+- Emplacement : `$HSC_ARCHIVE_DIR`, sinon `~/Data/hsc-archive`, hors de tout worktree. Lancement en semaine à 18:45 :
+  gabarit `scripts/eurex-archive.plist.template` (LaunchAgent, à installer à la main).
+- Facteurs des nouveaux contrats : coupon notionnel 6 % pour FOAT, FBTP, FBTS et FBON (spécifications de contrat
+  Eurex). FOAT et FBON (coupon annuel) suivent la formule EUR de `bund_futures`. FBTP et FBTS suivent la formule
+  « Conversion factor calculation for Euro-BTP Futures bonds » d'Eurex (coupon semestriel, chaque flux actualisé
+  jusqu'à sa date de valeur effective, reportée au jour ouvré TARGET suivant si la date prévue est fériée) :
+  https://www.eurex.com/resource/blob/4611856/57b04210c9b57af0dacc099ae9e61cdc/data/conversion-factor-calculation-FBTP-bonds.pdf.
+  Sur la table du 2026-12-14 : 56 facteurs sur 56 à 1e-6 (FOAT 4, FBTP 17, FBTS 28, FBON 7,
+  `tests/test_eurex_archive.py`). Sans le report de paiement, le BTP 3,8 % 01/07/2036 (coupon du 01/01/2036) s'écarte
+  de 2e-6.
+- Limite : premier coupon des BTP supposé régulier (pas de prix BBSSY pour en déduire le début des intérêts) ; un BTP
+  dont le premier coupon tombe après la livraison ferait échouer `check`.
 
 ## Limites
 
