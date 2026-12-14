@@ -82,7 +82,8 @@ def test_snapshots_have_observation_shape(tmp_path):
     curve = E.bund_curve(sv([D1]))
     irs = pd.DataFrame({"month": pd.Timestamp("2026-11-01"), "country": ["DE", "FR"], "value": [3.0, 3.6]})
     spreads = pd.concat([E.es_spreads(E.parse_bde(BDE_CSV), E.bund_curve(sv([D1, D2]))), E.irs_spreads(irs)])
-    paths = E.write_snapshots(curve, spreads, tmp_path / "snap", inputs=[raw])
+    ea = E.ea_curve(sv([D1], b0=2.5))
+    paths = E.write_snapshots(curve, ea, spreads, tmp_path / "snap", inputs=[raw])
     sources = tomllib.loads((tmp_path / "snap" / "SOURCES.toml").read_text())
     for p in paths:
         df = pd.read_csv(p)
@@ -90,7 +91,8 @@ def test_snapshots_have_observation_shape(tmp_path):
         at = pd.to_datetime(df["available_at"])
         assert str(at.dt.tz) == "UTC" and (at > pd.to_datetime(df["ref_period"]).dt.tz_localize("UTC")).all()
         assert sources[df["source_key"].iloc[0]]["sha256"] == hashlib.sha256(p.read_bytes()).hexdigest()
-    m = pd.read_csv(paths[1]).set_index("series_id")
+    assert pd.read_csv(paths[1])["available_at"].iloc[0] == "2026-12-07 11:00:00+00:00"
+    m = pd.read_csv(paths[2]).set_index("series_id")
     assert m.loc["spread_fr_de_10y_m", "available_at"] == "2026-12-14 23:00:00+00:00"
 
 
@@ -138,3 +140,44 @@ def test_compare_quotes_against_bund_curve_and_country_spread():
     assert np.isnan(bad["error_bp"].iloc[0]) and bad["model_yield"].iloc[0] == pytest.approx(model)  # prix inconvertible
     tab = E.error_table(got)
     assert tab.loc[(d, "DE", "5y"), ["quotes", "bonds", "median_bp"]].tolist() == pytest.approx([2, 1, 2.5])
+
+
+def test_ecb_curves_count_from_noon_berlin_next_target_day():
+    d = pd.Series(pd.to_datetime(["2026-12-11", "2026-12-24", "2026-07-01"]))  # vendredi ; veille de Noël ; été
+    assert E.ecb_available_at(d).tolist() == [pd.Timestamp("2026-12-14 11:00", tz="UTC"),  # observé le 2026-12-14
+                                              pd.Timestamp("2026-12-28 11:00", tz="UTC"),  # 25 et 26 fériés TARGET
+                                              pd.Timestamp("2026-07-02 10:00", tz="UTC")]
+
+
+def test_ea_curve_is_the_bund_formula_under_ea_ids():
+    got = E.ea_curve(sv([D1], b0=3.0, b1=-1.0)).set_index("series_id")
+    de = E.bund_curve(sv([D1], b0=3.0, b1=-1.0)).set_index("series_id")["value"]
+    assert got.loc["ea_par_10y", "value"] == pytest.approx(de["bund_par_10y"])
+    assert got.loc["ea_zc_30y", "value"] == pytest.approx(de["bund_zc_30y"])
+    assert (got["available_at"] == pd.Timestamp("2026-12-07 11:00", tz="UTC")).all()
+
+
+def test_ea_spreads_against_aaa_bund_and_spain():
+    ea, aaa, de = E.ea_curve(sv([D1, D2], b0=3.0)), E.bund_curve(sv([D1], b0=2.5)), E.bund_curve(sv([D1, D2], b0=2.4))
+    got = E.ea_spreads(ea, aaa, de, E.parse_bde(BDE_CSV)).set_index(["series_id", "date"])
+    par = lambda r: 100 * np.expm1(r / 100)  # noqa: E731
+    assert got.loc[("spread_ea_aaa_10y", D1), "value"] == pytest.approx(100 * (par(3.0) - par(2.5)))
+    assert ("spread_ea_aaa_10y", D2) not in got.index  # pas de courbe AAA ce jour-là
+    assert got.loc[("spread_ea_de_2y", D2), "value"] == pytest.approx(100 * (par(3.0) - par(2.4)))
+    assert got.loc[("spread_es_ea_10y", D2), "value"] == pytest.approx(100 * (3.8 - par(3.0)))
+    assert got.loc[("spread_ea_de_30y", D1), "available_at"] == pd.Timestamp("2026-12-07 11:00", tz="UTC")
+    assert got.loc[("spread_es_ea_10y", D1), "available_at"] == pd.Timestamp("2026-12-09 10:00", tz="UTC")  # BdE plus tard
+
+
+def test_fetch_ecb_all_issuers_svensson(monkeypatch):
+    keys = []
+
+    def fake(url, **params):
+        keys.append(url)
+        return pd.DataFrame({"TIME_PERIOD": ["2026-12-11"], "OBS_VALUE": [float(len(keys))]})
+
+    monkeypatch.setattr(B, "_ecb_csv", fake)
+    got = E.fetch_ecb_all()
+    assert all(".G_N_C.SV_C_YM." in k for k in keys) and len(keys) == 6
+    assert got.to_dict("records") == [{"date": pd.Timestamp("2026-12-11"), "B0": 1.0, "B1": 2.0, "B2": 3.0, "B3": 4.0,
+                                       "T1": 5.0, "T2": 6.0}]
