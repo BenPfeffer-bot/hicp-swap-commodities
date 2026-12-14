@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # ML gelé (D7) : hors run, à la demande via `uv run python -m src.ml run` / `src.ml_v2 run` et `uv run pytest -m ml`.
-STEPS=(market macro breakeven egb flash controls panel stats tests)
+STEPS=(market macro breakeven egb futures auctions rfq flash controls panel stats tests)
 
 run_step() {
   case "$1" in
@@ -21,6 +21,11 @@ run_step() {
                uv run python -m src.egb build          # courbe Bund et spreads pays
                uv run python -m src.bund_rv fetch
                uv run python -m src.bund_rv build ;;   # valeur relative Bund par titre
+    futures)   uv run python -m src.bund_futures fetch
+               uv run python -m src.bund_futures basis ;;  # base et CTD des futures Eurex
+    auctions)  uv run python -m src.auctions fetch
+               uv run python -m src.auctions build ;;  # adjudications DE et ES
+    rfq)       uv run python -m src.rfq_hedge build ;; # événements RFQ ; jamais `test` (test lu une seule fois)
     flash)     uv run python -m src.flash_vintages fetch
                uv run python -m src.flash_vintages build
                uv run python -m src.surprise build ;;  # releases.parquet avec les vraies valeurs flash
