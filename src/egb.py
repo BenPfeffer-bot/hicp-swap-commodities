@@ -1,4 +1,4 @@
-"""Nominaux EGB : courbe Bund (zéro-coupon et pair) depuis Svensson Bundesbank, spreads pays contre Bund.
+"""Nominaux EGB : courbes Bund (Svensson Bundesbank) et zone euro toutes notations (Svensson BCE), spreads pays et zone.
 
 Sources, conditions et formules : `docs/assumptions.md`, section « Nominaux EGB ».
 Usage : python -m src.egb {fetch|build|compare <cotations.csv> [<sortie.csv>]}   (après `python -m src.breakeven fetch`)
@@ -20,7 +20,8 @@ from src.panel import target_holidays
 PILLARS = (1, 2, 3, 5, 7, 10, 15, 20, 30)
 RAW_DIR = B.ROOT / "data" / "raw" / "egb"
 RAW_FILES = {"bde": RAW_DIR / "bde_ti_1_3.csv",          # CSV brut du Banco de España (latin-1)
-             "irs": RAW_DIR / "ecb_irs_10y.parquet"}    # month, country, value
+             "irs": RAW_DIR / "ecb_irs_10y.parquet",    # month, country, value
+             "ecb_all": RAW_DIR / "ecb_yc_all_svensson.parquet"}  # date, B0..B3, T1, T2 (BCE, toutes notations)
 BDE_URL = "https://www.bde.es/webbe/es/estadisticas/compartido/datos/csv/ti_1_3.csv"
 BDE_COLS = {"D_G0B1F0ZO": 5, "D_G0B1F0ZP": 10}           # bonos y obligaciones del Estado, 5 et 10 ans
 IRS_KEY = "M.DE+FR+IT+ES.L.L40.CI.0000.EUR.N.Z"
@@ -33,10 +34,13 @@ BDE_HOLIDAYS = np.array(target_holidays(1987, 2035) + [pd.Timestamp(y, m, d) for
                                                       for m, d in ES_FIXED_HOLIDAYS]
                         + [pd.Timestamp(easter(y)) - pd.Timedelta(days=3) for y in range(1987, 2036)],
                         dtype="datetime64[D]")
-SNAPSHOTS = {"bund_nominal_de": "bund_curve_observations.csv", "egb_spreads": "egb_spreads_observations.csv"}
+TARGET_HOLIDAYS = np.array(target_holidays(1987, 2035), dtype="datetime64[D]")
+ECB_SV = {"BETA0": "B0", "BETA1": "B1", "BETA2": "B2", "BETA3": "B3", "TAU1": "T1", "TAU2": "T2"}
+SNAPSHOTS = {"bund_nominal_de": "bund_curve_observations.csv", "ecb_nominal_ea": "ea_curve_observations.csv",
+             "egb_spreads": "egb_spreads_observations.csv"}
 
 
-def bund_curve(sv: pd.DataFrame) -> pd.DataFrame:
+def bund_curve(sv: pd.DataFrame, prefix: str = "bund") -> pd.DataFrame:
     """Taux zéro-coupon continus (%) aux PILLARS et rendements au pair à coupon annuel (%), table longue."""
     t = np.arange(1, max(PILLARS) + 1, dtype=float)
     rows = []
@@ -44,8 +48,26 @@ def bund_curve(sv: pd.DataFrame) -> pd.DataFrame:
         z = B.svensson(p, t)
         disc = np.exp(-z * t / 100)
         for T in PILLARS:
-            rows += [(d, f"bund_zc_{T}y", z[T - 1]), (d, f"bund_par_{T}y", 100 * (1 - disc[T - 1]) / disc[:T].sum())]
+            rows += [(d, f"{prefix}_zc_{T}y", z[T - 1]), (d, f"{prefix}_par_{T}y", 100 * (1 - disc[T - 1]) / disc[:T].sum())]
     return pd.DataFrame(rows, columns=["date", "series_id", "value"])
+
+
+def ecb_available_at(dates: pd.Series) -> pd.Series:
+    """Courbes BCE : publiées à midi (Berlin) le jour TARGET suivant la date d'observation, en UTC."""
+    pub = np.busday_offset(dates.to_numpy(dtype="datetime64[D]"), 1, roll="forward", holidays=TARGET_HOLIDAYS)
+    at = pd.Series(pub.astype("datetime64[ns]"), index=dates.index) + pd.Timedelta(hours=12)
+    return at.dt.tz_localize("Europe/Berlin").dt.tz_convert("UTC")
+
+
+def ea_curve(sv: pd.DataFrame) -> pd.DataFrame:
+    """Courbe BCE toutes notations (`ea_zc_{T}y`, `ea_par_{T}y`), mêmes formules que bund_curve, horodatée BCE."""
+    c = bund_curve(sv, "ea")
+    return c.assign(available_at=ecb_available_at(c["date"]))
+
+
+def _par(curve: pd.DataFrame) -> pd.DataFrame:
+    p = curve[curve["series_id"].str.contains("_par_")]
+    return p.assign(tenor=p["series_id"].str.extract(r"(\d+)y$")[0].astype(int))[["date", "tenor", "value"]]
 
 
 def parse_bde(text: str) -> pd.DataFrame:
@@ -58,18 +80,29 @@ def parse_bde(text: str) -> pd.DataFrame:
     return out.rename_axis(["date", "tenor"]).reset_index()
 
 
-def es_spreads(bde: pd.DataFrame, curve: pd.DataFrame) -> pd.DataFrame:
-    """Rendement ES de référence − par Bund au même pilier (bp), jours communs ; disponible à J + 2 jours de publication
-    BdE (hors week-ends et BDE_HOLIDAYS), 10:00 UTC."""
-    par = curve[curve["series_id"].str.startswith("bund_par_")]
-    par = par.assign(tenor=par["series_id"].str.extract(r"(\d+)y$")[0].astype(int))
-    m = bde.merge(par[["date", "tenor", "value"]], on=["date", "tenor"], suffixes=("_es", "_de"))
+def es_spreads(bde: pd.DataFrame, curve: pd.DataFrame, vs: str = "de") -> pd.DataFrame:
+    """Rendement ES de référence − par de `curve` au même pilier (bp), jours communs, série `spread_es_{vs}_{T}y` ;
+    disponible à J + 2 jours de publication BdE (hors week-ends et BDE_HOLIDAYS), 10:00 UTC."""
+    m = bde.merge(_par(curve), on=["date", "tenor"], suffixes=("_es", "_de"))
     # shortcut: retard de 2 jours observé une seule fois (fichier du 2026-12-10 09:10 UTC arrêté au 08) ; à remesurer.
     # roll arrière : une cotation d'un jour férié espagnol (marché ouvert) compte depuis la veille, comme observé le 8 déc.
     pub = np.busday_offset(m["date"].to_numpy(dtype="datetime64[D]"), 2, roll="backward", holidays=BDE_HOLIDAYS)
     at = (pd.Series(pub.astype("datetime64[ns]"), index=m.index) + pd.Timedelta(hours=10)).dt.tz_localize("UTC")
-    return pd.DataFrame({"date": m["date"], "series_id": "spread_es_de_" + m["tenor"].astype(str) + "y",
+    return pd.DataFrame({"date": m["date"], "series_id": f"spread_es_{vs}_" + m["tenor"].astype(str) + "y",
                          "value": 100 * (m["value_es"] - m["value_de"]), "available_at": at})
+
+
+def ea_spreads(ea: pd.DataFrame, aaa: pd.DataFrame, bund: pd.DataFrame, bde: pd.DataFrame) -> pd.DataFrame:
+    """Par toutes notations − par AAA BCE et − par Bund (bp, PILLARS, jours communs), rendement ES − par toutes
+    notations (5, 10 ans) ; disponible à la plus tardive des publications d'entrée."""
+    frames = []
+    for name, other in (("ea_aaa", aaa), ("ea_de", bund)):
+        m = _par(ea).merge(_par(other), on=["date", "tenor"], suffixes=("", "_b"))
+        frames.append(pd.DataFrame({"date": m["date"], "series_id": f"spread_{name}_" + m["tenor"].astype(str) + "y",
+                                    "value": 100 * (m["value"] - m["value_b"]), "available_at": ecb_available_at(m["date"])}))
+    es = es_spreads(bde, ea, "ea")
+    frames.append(es.assign(available_at=pd.concat([es["available_at"], ecb_available_at(es["date"])], axis=1).max(axis=1)))
+    return pd.concat(frames, ignore_index=True)
 
 
 def irs_spreads(irs: pd.DataFrame) -> pd.DataFrame:
@@ -125,15 +158,25 @@ def error_table(res: pd.DataFrame) -> pd.DataFrame:
                          "p95_abs_bp": g["error_bp"].agg(lambda e: e.abs().quantile(0.95))})
 
 
-def write_snapshots(curve: pd.DataFrame, spreads: pd.DataFrame, out_dir: Path = B.SNAPSHOT_DIR,
+def write_snapshots(curve: pd.DataFrame, ea: pd.DataFrame, spreads: pd.DataFrame, out_dir: Path = B.SNAPSHOT_DIR,
                     inputs: list[Path] | None = None) -> list[Path]:
     paths = []
     for key, df, src in (("bund_nominal_de", curve, [B.RAW_FILES["bbk_sv"]]),
-                         ("egb_spreads", spreads, [B.RAW_FILES["bbk_sv"], *RAW_FILES.values()])):
+                         ("ecb_nominal_ea", ea, [RAW_FILES["ecb_all"]]),
+                         ("egb_spreads", spreads, [B.RAW_FILES["bbk_sv"], B.RAW_FILES["ecb_sv"], *RAW_FILES.values()])):
         src = src if inputs is None else inputs
         paths.append(B.write_observations(df.dropna(subset=["value"]).rename(columns={"date": "ref_period"}),
                                           out_dir / SNAPSHOTS[key], key, src, src))
     return paths
+
+
+def fetch_ecb_all() -> pd.DataFrame:
+    """Paramètres Svensson BCE, toutes émissions centrales de la zone euro (G_N_C), comme breakeven._fetch_ecb_sv (AAA)."""
+    cols = {}
+    for k, c in ECB_SV.items():
+        df = B._ecb_csv(B.ECB_YC.format(key=f"B.U2.EUR.4F.G_N_C.SV_C_YM.{k}"))
+        cols[c] = df.set_index(pd.to_datetime(df["TIME_PERIOD"]))["OBS_VALUE"].astype(float)
+    return pd.DataFrame(cols).dropna().rename_axis("date").reset_index()
 
 
 def cmd_fetch() -> int:
@@ -145,7 +188,12 @@ def cmd_fetch() -> int:
     irs = pd.DataFrame({"month": pd.PeriodIndex(irs["TIME_PERIOD"], freq="M").to_timestamp(),
                         "country": irs["REF_AREA"], "value": irs["OBS_VALUE"].astype(float)})
     irs.to_parquet(RAW_FILES["irs"], index=False)
-    print(f"écrit {RAW_FILES['bde'].relative_to(B.ROOT)} et {RAW_FILES['irs'].relative_to(B.ROOT)} ({len(irs)} mois-pays)")
+    ea = fetch_ecb_all()
+    if ea.empty:
+        raise RuntimeError("courbe BCE toutes notations : téléchargement vide")
+    ea.to_parquet(RAW_FILES["ecb_all"], index=False)
+    print(f"écrit {RAW_FILES['bde'].relative_to(B.ROOT)}, {RAW_FILES['irs'].relative_to(B.ROOT)} ({len(irs)} mois-pays) "
+          f"et {RAW_FILES['ecb_all'].relative_to(B.ROOT)} ({len(ea)} jours)")
     return 0
 
 
@@ -167,14 +215,17 @@ def cmd_compare(quotes: str, out: str | None = None) -> int:
 
 
 def cmd_build() -> int:
-    missing = [p for p in [B.RAW_FILES["bbk_sv"], *RAW_FILES.values()] if not p.exists()]
+    missing = [p for p in [B.RAW_FILES["bbk_sv"], B.RAW_FILES["ecb_sv"], *RAW_FILES.values()] if not p.exists()]
     if missing:
         print(f"absent : {[str(p.relative_to(B.ROOT)) for p in missing]} — lancer breakeven fetch et egb fetch", file=sys.stderr)
         return 1
     curve = bund_curve(pd.read_parquet(B.RAW_FILES["bbk_sv"]))
-    spreads = pd.concat([es_spreads(parse_bde(RAW_FILES["bde"].read_text(encoding="latin-1")), curve),
-                         irs_spreads(pd.read_parquet(RAW_FILES["irs"]))], ignore_index=True)
-    for p in write_snapshots(curve, spreads):
+    ea = ea_curve(pd.read_parquet(RAW_FILES["ecb_all"]))
+    bde = parse_bde(RAW_FILES["bde"].read_text(encoding="latin-1"))
+    spreads = pd.concat([es_spreads(bde, curve), irs_spreads(pd.read_parquet(RAW_FILES["irs"])),
+                         ea_spreads(ea, bund_curve(pd.read_parquet(B.RAW_FILES["ecb_sv"]), "aaa"), curve, bde)],
+                        ignore_index=True)
+    for p in write_snapshots(curve, ea, spreads):
         print(f"écrit {p.relative_to(B.ROOT)}")
     for sid, g in spreads.groupby("series_id"):
         last = g.loc[g["date"].idxmax()]
