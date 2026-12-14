@@ -1,7 +1,8 @@
-"""Courbe zéro-coupon HICPxT **synthétique** : point mort cash Bund€i − ι + saisonnalité (pas de cotation ZCIS publique).
+"""Courbe zéro-coupon HICPxT **synthétique** : point mort cash Bund€i + ι + saisonnalité (pas de cotation ZCIS publique).
 
 Formules et formes de données : `docs/assumptions.md`, section « Courbe ZC HICPxT synthétique ».
 Usage : python -m src.zc_curve build   (après `python -m src.breakeven build`)
+        python -m src.zc_curve iota    (sensibilité du dernier jour à ι, sans rien écrire)
 """
 from __future__ import annotations
 
@@ -23,6 +24,9 @@ PILLARS = (1, 2, 5, 10)
 # Écart swap − cash (bp) par pilier. 0 par défaut : sans cotation ZCIS publique, aucune valeur à calibrer.
 IOTA_BP = {1: 0.0, 2: 0.0, 5: 0.0, 10: 0.0}
 FORWARDS = ((1, 2), (2, 5), (5, 10))
+# ι parallèle sur les piliers, grille fixée avant tout calcul (docs/assumptions.md, « Sensibilité à ι »).
+IOTA_GRID_BP = (-30, -20, -10, 0, 10, 20, 30)
+IOTA_SERIES = (*(f"zc_synth_hicpxt_{p}y" for p in PILLARS), "fwd_synth_hicpxt_1y1y", "fwd_synth_hicpxt_5y5y")
 INDEX_MONTHS = (*range(2, 25), 60, 120)  # B+1 = L est déjà publié : pas de valeur de modèle pour k = 1
 SEASONAL_YEARS = 10
 SNAPSHOTS = {"hicpxt_zc_synth_curve": "hicpxt_zc_synth_curve.csv",
@@ -100,11 +104,18 @@ def build(cp: pd.DataFrame, fix: pd.Series, iota_bp: dict[int, float] = IOTA_BP)
             continue
         if L not in lns_cache:
             lns_cache[L] = B.seasonal_logs(fix, L, years=SEASONAL_YEARS)
-        z = np.log1p(np.expm1(cash / 100) - iota)
+        z = np.log1p(np.expm1(cash / 100) + iota)
         for sid, v in curve_day(z, lns_cache[L], base.month, fix[base], fix[L]).items():
             rows.append((d, sid, v))
         rows += [(d, f"extrap_synth_hicpxt_{p}y", float(not lo <= p <= hi)) for p in PILLARS]
     return pd.DataFrame(rows, columns=["date", "series_id", "value"])
+
+
+def iota_sensitivity(cp: pd.DataFrame, fix: pd.Series) -> pd.DataFrame:
+    """Dernier jour de cp : IOTA_SERIES (%) par ι de IOTA_GRID_BP (bp, même valeur à chaque pilier)."""
+    day = cp.tail(1)
+    return pd.DataFrame({i: build(day, fix, dict.fromkeys(PILLARS, float(i))).set_index("series_id")["value"]
+                         for i in IOTA_GRID_BP}).T.loc[:, list(IOTA_SERIES)].rename_axis("iota_bp")
 
 
 def write_snapshots(long: pd.DataFrame, out_dir: Path = B.SNAPSHOT_DIR, inputs: list[Path] | None = None,
@@ -132,8 +143,24 @@ def cmd_build() -> int:
     return 0
 
 
+def cmd_iota() -> int:
+    if not BOND_LEVEL.exists():
+        print(f"absent : {BOND_LEVEL.relative_to(B.ROOT)} — lancer `python -m src.breakeven build`", file=sys.stderr)
+        return 1
+    cp = cash_pillars(pd.read_parquet(BOND_LEVEL))
+    t = iota_sensitivity(cp, load_fixings())
+    names = [c.split("_")[-1] for c in IOTA_SERIES]
+    print(f"{cp['date'].iloc[-1].date()}, niveau à ι = 0 (%) et écart à ι = 0 (bp)\n")
+    print("| ι (bp) | " + " | ".join(names) + " |\n|---|" + "---|" * len(names))
+    for i, row in t.iterrows():
+        cells = row if i == 0 else (row - t.loc[0]) * 100
+        print(f"| {i:+d} | " + " | ".join(f"{v:.3f}" if i == 0 else f"{v:+.2f}" for v in cells) + " |")
+    return 0
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] != ["build"]:
-        print("usage: python -m src.zc_curve build", file=sys.stderr)
+    cmds = {"build": cmd_build, "iota": cmd_iota}
+    if len(sys.argv) != 2 or sys.argv[1] not in cmds:
+        print("usage: python -m src.zc_curve build|iota", file=sys.stderr)
         sys.exit(2)
-    sys.exit(cmd_build())
+    sys.exit(cmds[sys.argv[1]]())
