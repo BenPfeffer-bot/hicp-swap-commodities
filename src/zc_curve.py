@@ -1,4 +1,4 @@
-"""Courbe zéro-coupon HICPxT **synthétique** : point mort cash Bund€i − ι + saisonnalité (pas de cotation ZCIS publique).
+"""Courbe zéro-coupon HICPxT **synthétique** : point mort cash Bund€i + ι + saisonnalité (pas de cotation ZCIS publique).
 
 Formules et formes de données : `docs/assumptions.md`, section « Courbe ZC HICPxT synthétique ».
 Usage : python -m src.zc_curve build   (après `python -m src.breakeven build`)
