@@ -127,7 +127,8 @@ def _check_csv(raw: bytes) -> bytes:
 
 def sessions() -> list[pd.Timestamp]:
     """Séances qu'Eurex sert encore (≈ 53), la plus récente d'abord."""
-    days = json.loads(_stats("FGBL", pd.Timestamp.today()))["header"]["tradingDates"]
+    if not (days := json.loads(_stats("FGBL", pd.Timestamp.today()))["header"]["tradingDates"]):
+        raise ValueError("aucune séance servie")
     return sorted((pd.to_datetime(d, format="%d-%m-%Y %H:%M").normalize() for d in days), reverse=True)
 
 
