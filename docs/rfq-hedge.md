@@ -172,7 +172,7 @@ Mais aucune décision n'a pu dépendre du test : l'évaluateur refuse les dates 
 clôture (`guard_dates`, `cutoff`), le fichier d'événements de la boucle s'arrêtait au 2022-12-31 (dernier
 événement 2022-12-29), et `src/rfq_hedge_method.py` n'a pas changé entre le commit de clôture et la lecture du test.
 Seule modification ultérieure : un titre à moins d'un an (classe 0) garde B3 au lieu d'un poids NaN dès 60 lignes ;
-sans effet sur les chiffres publiés, la classe 0 n'a que 40 événements en tout.
+sans effet sur les chiffres publiés, la classe 0 n'a que 40 événements en tout dans le fichier de `build` (`years` < 1, voir plus bas).
 
 `uv run python -m src.rfq_hedge test`, 2023-01-02 → 2026-11-27, 60 847 événements, méthode = dernière version gardée
 (itération 20), après 25 itérations de boucle. RMS du résidu, bp, moyenne simple des 4 tranches.
