@@ -53,10 +53,10 @@ Entrées :
 Notations, pour une date d'observation d : B = mois(d) − 3 (mois de base du swap) ; L = mois(d) − 2 = B + 1, dernier HICPxT connu (règle m+2) ; I_m le fixing du mois m ; ln S(c) le facteur saisonnier du mois calendaire c, moyenne centrée des Δln m/m sur les 10 ans connus à L (`breakeven.seasonal_logs(..., years=10)`).
 
 1. Piliers p ∈ {1, 2, 5, 10} ans. Point mort cash au pilier : interpolation linéaire de `b_sa` en durée résiduelle entre les titres cotés ce jour-là, valeur plate au-delà du titre le plus court ou le plus long (série `extrap_synth_hicpxt_{p}y` = 1). Pas de valeur si un titre en vie (entre sa première et sa dernière cotation retenue) manque ce jour-là, ou s'il reste moins de 2 titres.
-2. Taux continu corrigé : z_p = ln(1 + expm1(b_sa,p) − ι_p). ι_p (`IOTA_BP`) est l'écart swap − cash par pilier, constante documentée, 0 par défaut : aucune donnée n'est inventée.
+2. Taux continu corrigé : z_p = ln(1 + expm1(b_sa,p) + ι_p). ι_p (`IOTA_BP`) est l'écart swap − cash par pilier, constante documentée, 0 par défaut : aucune donnée n'est inventée.
 3. Courbe z(t), t en années depuis B : linéaire entre piliers, plate au-delà.
 4. Indice attendu : ln Î(B+k) = ln I_B + z(k/12)·k/12 + ln S(B+k) − ln S(B).
-5. Taux ZC (annuel) : zc_p = (Î(B+12p) / I_B)^(1/p) − 1. Pour un pilier en années entières, base et fixing final tombent le même mois calendaire : le terme saisonnier s'annule et zc_p = point mort cash − ι_p.
+5. Taux ZC (annuel) : zc_p = (Î(B+12p) / I_B)^(1/p) − 1. Pour un pilier en années entières, base et fixing final tombent le même mois calendaire : le terme saisonnier s'annule et zc_p = point mort cash + ι_p.
 6. Forward a → b : (Î(B+12b) / Î(B+12a))^(1/(b−a)) − 1, entre piliers consécutifs : 1y1y, 2y3y, 5y5y.
 7. Carry/roll 1 mois du pilier p, courbe inchangée : zc_p depuis la base du mois suivant moins zc_p d'aujourd'hui, avec zc_p(B+1) = (Î(B+1+12p) / I_{B+1})^(1/p) − 1 et I_{B+1} = I_L, le fixing publié. La saisonnalité y entre : le mois B+1 réalisé sort de la fenêtre, le mois B+1+12p attendu (même mois calendaire, saisonnalité estimée) y entre.
 
@@ -76,21 +76,21 @@ Limites :
 
 ### Sensibilité à ι (plan C3)
 
-ι vaut 0 faute de cotation de swap : rien ne le calibre. Pour voir ce qui en dépend, la grille est fixée avant tout calcul : ι ∈ {−30, −20, −10, 0, +10, +20, +30} bp, la même valeur à chaque pilier. Symétrique parce que ni le signe ni la taille de l'écart swap − cash ne sont observés ici ; ±30 bp couvre une prime de liquidité de quelques dizaines de bp ; le pas de 10 bp montre si l'effet est linéaire. Le code soustrait ι du point mort cash (étape 2) : ι > 0 baisse la courbe, autrement dit ι = cash − swap, malgré le libellé « swap − cash » de l'étape 2 et de `IOTA_BP`.
+ι vaut 0 faute de cotation de swap : rien ne le calibre. Pour voir ce qui en dépend, la grille est fixée avant tout calcul : ι ∈ {−30, −20, −10, 0, +10, +20, +30} bp, la même valeur à chaque pilier. Symétrique parce que ni le signe ni la taille de l'écart swap − cash ne sont observés ici ; ±30 bp couvre une prime de liquidité de quelques dizaines de bp ; le pas de 10 bp montre si l'effet est linéaire. ι s'ajoute au point mort cash (étape 2) : ι > 0, un swap au-dessus du cash (prime de liquidité des Bund€i), monte la courbe.
 
 Commande : `python -m src.zc_curve iota` (dernier jour de `bond_level.parquet`, n'écrit rien ; `build` est inchangé). Le 2026-12-10, niveau à ι = 0 (%) puis écart à ι = 0 (bp) :
 
 | ι (bp) | 1y | 2y | 5y | 10y | 1y1y | 5y5y |
 |---|---|---|---|---|---|---|
-| −30 | +30,00 | +30,00 | +30,00 | +30,00 | +30,00 | +30,00 |
-| −20 | +20,00 | +20,00 | +20,00 | +20,00 | +20,00 | +20,00 |
-| −10 | +10,00 | +10,00 | +10,00 | +10,00 | +10,00 | +10,00 |
+| −30 | −30,00 | −30,00 | −30,00 | −30,00 | −30,00 | −30,00 |
+| −20 | −20,00 | −20,00 | −20,00 | −20,00 | −20,00 | −20,00 |
+| −10 | −10,00 | −10,00 | −10,00 | −10,00 | −10,00 | −10,00 |
 | 0 | 2,098 | 2,098 | 2,072 | 2,070 | 2,098 | 2,069 |
-| +10 | −10,00 | −10,00 | −10,00 | −10,00 | −10,00 | −10,00 |
-| +20 | −20,00 | −20,00 | −20,00 | −20,00 | −20,00 | −20,00 |
-| +30 | −30,00 | −30,00 | −30,00 | −30,00 | −30,00 | −30,00 |
+| +10 | +10,00 | +10,00 | +10,00 | +10,00 | +10,00 | +10,00 |
+| +20 | +20,00 | +20,00 | +20,00 | +20,00 | +20,00 | +20,00 |
+| +30 | +30,00 | +30,00 | +30,00 | +30,00 | +30,00 | +30,00 |
 
-Lecture : ι passe un pour un dans les piliers, exactement par construction (zc_p = point mort cash − ι_p à pilier entier), et dans les forwards à l'ordre 1 : sur les 3 205 dates de 2014-04 à 2026-12, à ι = ±30 bp, l'écart à −ι reste sous 0,013 bp pour le 1y1y et 0,002 bp pour le 5y5y. Un ι parallèle ne change donc pas la pente et déplace tout le niveau. Le carry 1 mois, lui, bouge d'environ −ι/(12·p) : le mois qui entre dans la fenêtre court au taux déplacé (au plus 2,7 bp sur le 1y, 1,4 sur le 2y, 0,5 sur le 5y et 0,3 sur le 10y à ι = ±30 bp sur l'historique). Toute lecture d'un niveau de la courbe synthétique porte cette incertitude de ±ι ; les variations dans le temps n'en dépendent pas tant que ι est constant.
+Lecture : ι passe un pour un dans les piliers, exactement par construction (zc_p = point mort cash + ι_p à pilier entier), et dans les forwards à l'ordre 1 : sur les 3 205 dates de 2014-04 à 2026-12, à ι = ±30 bp, l'écart à +ι reste sous 0,013 bp pour le 1y1y et 0,002 bp pour le 5y5y. Un ι parallèle ne change donc pas la pente et déplace tout le niveau. Le carry 1 mois, lui, bouge d'environ +ι/(12·p) : le mois qui entre dans la fenêtre court au taux déplacé (au plus 2,7 bp sur le 1y, 1,4 sur le 2y, 0,5 sur le 5y et 0,3 sur le 10y à ι = ±30 bp sur l'historique). Toute lecture d'un niveau de la courbe synthétique porte cette incertitude de ±ι ; les variations dans le temps n'en dépendent pas tant que ι est constant.
 
 ## Nominaux EGB (étape 3)
 

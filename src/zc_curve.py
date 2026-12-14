@@ -104,7 +104,7 @@ def build(cp: pd.DataFrame, fix: pd.Series, iota_bp: dict[int, float] = IOTA_BP)
             continue
         if L not in lns_cache:
             lns_cache[L] = B.seasonal_logs(fix, L, years=SEASONAL_YEARS)
-        z = np.log1p(np.expm1(cash / 100) - iota)
+        z = np.log1p(np.expm1(cash / 100) + iota)
         for sid, v in curve_day(z, lns_cache[L], base.month, fix[base], fix[L]).items():
             rows.append((d, sid, v))
         rows += [(d, f"extrap_synth_hicpxt_{p}y", float(not lo <= p <= hi)) for p in PILLARS]

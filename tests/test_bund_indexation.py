@@ -38,22 +38,27 @@ def base_indices() -> dict[tuple[str, str], float]:
 
 
 def gaps(ref_index=B._ref_index) -> tuple[int, list[tuple]]:
-    """(lignes comparées, écarts > 1e-6) entre la valeur recalculée et la valeur publiée, sur les 5 Bund€i de BONDS."""
+    """(lignes comparées, écarts > 1e-6) entre la valeur recalculée et la valeur publiée, sur les 5 Bund€i de BONDS.
+
+    Seules les dates après la dernière comparée peuvent manquer de fixings (fin de l'archive) : un trou au milieu casse."""
     golden = pd.concat([pd.read_csv(p, dtype={"expected": str})
                         for p in sorted((IICE / "golden" / "finanzagentur").glob("*.csv"))])
     golden = golden[golden["instrument_id"].isin(B.BONDS) | (golden["quantity"] == "ref_index")]
     fix, base = first_publications(), base_indices()
     ref_rule, ratio_rule = TERMS["ref_index_rounding"]["value"], TERMS["index_ratio_rounding"]["value"]
-    n, bad = 0, []
+    n, bad, done, skipped = 0, [], [], []
     for r in golden.itertuples(index=False):
         try:
             ref = rounded(ref_index(pd.Timestamp(r.date), fix[r.base]), ref_rule)
-        except KeyError:  # fixing pas encore dans l'instantané vendu (fin de l'archive)
+        except KeyError:
+            skipped.append(r.date)
             continue
+        done.append(r.date)
         got = ref if r.quantity == "ref_index" else rounded(ref / base[r.instrument_id, r.base], ratio_rule)
         n += 1
         if abs(got - float(r.expected)) > 1e-6:
             bad.append((r.instrument_id, r.date, r.quantity, r.base, got, r.expected))
+    assert not skipped or min(skipped) > max(done), f"fixings manquants avant la fin de l'archive : {sorted(skipped)[:5]}"
     return n, bad
 
 

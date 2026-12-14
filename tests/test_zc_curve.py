@@ -83,7 +83,7 @@ def test_build_uses_base_month_and_last_known_fixing():
     assert [got[f"extrap_synth_hicpxt_{p}y"] for p in Z.PILLARS] == [1.0, 1.0, 0.0, 0.0]
 
 
-def test_iota_is_subtracted_from_the_cash_breakeven():
+def test_iota_is_added_to_the_cash_breakeven():
     months = pd.date_range("2000-01-01", "2026-12-01", freq="MS")
     fix = pd.Series(100.0, index=months)
     cp = pd.DataFrame({"date": [pd.Timestamp("2026-11-27")], 1: 1.0, 2: 1.0, 5: 1.0, 10: 1.0, "lo": 0.5, "hi": 20.0})
@@ -91,8 +91,8 @@ def test_iota_is_subtracted_from_the_cash_breakeven():
     got = Z.build(cp, fix, iota_bp=iota).set_index("series_id")["value"]
     cash = 100 * np.expm1(0.01)  # b_sa continu 1 % -> annuel
     assert got["zc_synth_hicpxt_1y"] == pytest.approx(cash)
-    assert got["zc_synth_hicpxt_5y"] == pytest.approx(cash - 0.10)
-    assert got["zc_synth_hicpxt_10y"] == pytest.approx(cash - 0.25)
+    assert got["zc_synth_hicpxt_5y"] == pytest.approx(cash + 0.10)
+    assert got["zc_synth_hicpxt_10y"] == pytest.approx(cash + 0.25)
 
 
 def test_load_fixings_splices_first_publications_into_base_2025(tmp_path):
@@ -150,5 +150,5 @@ def test_iota_sensitivity_shifts_spot_pillars_one_for_one():
     base = Z.build(cp.tail(1), fix).set_index("series_id")["value"]
     assert t.loc[0].to_dict() == base[list(Z.IOTA_SERIES)].to_dict()
     for p in Z.PILLARS:
-        assert t[f"zc_synth_hicpxt_{p}y"].to_numpy() == pytest.approx(base[f"zc_synth_hicpxt_{p}y"] - np.array(Z.IOTA_GRID_BP) / 100)
-    assert (t["fwd_synth_hicpxt_5y5y"].diff().dropna() < 0).all()
+        assert t[f"zc_synth_hicpxt_{p}y"].to_numpy() == pytest.approx(base[f"zc_synth_hicpxt_{p}y"] + np.array(Z.IOTA_GRID_BP) / 100)
+    assert (t["fwd_synth_hicpxt_5y5y"].diff().dropna() > 0).all()
