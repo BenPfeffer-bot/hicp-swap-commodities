@@ -3,6 +3,7 @@
 <!-- Gabarit, non installé. Archive quotidienne Eurex + BBSSY + €STR (src/eurex_archive.py), du lundi au vendredi à
      18:45 heure locale (Paris sur le Studio), après le settlement Eurex de 17:15. Remplacer __REPO__ (checkout de main,
      pas un worktree jetable), __HOME__ et __UV__ (`which uv`), puis :
+     mkdir -p __HOME__/Data   (launchd ne crée pas le dossier du log)
      cp scripts/eurex-archive.plist.template ~/Library/LaunchAgents/com.hsc.eurex-archive.plist
      launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hsc.eurex-archive.plist
      Un Mac en veille à 18:45 lance le job au réveil. Code de sortie 1 = une source a échoué (nommée dans le log). -->

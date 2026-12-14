@@ -50,7 +50,19 @@ def root() -> Path:
 
 def manifest(r: Path) -> pd.DataFrame:
     p = r / "manifest.csv"
-    return pd.read_csv(p, dtype={"session": str}) if p.exists() else pd.DataFrame(columns=COLS)
+    if not p.exists():
+        return pd.DataFrame(columns=COLS)
+    m = pd.read_csv(p, dtype={"session": str, "sha256": str})
+    # ligne coupée par une coupure de courant : ignorée, son fichier sera revérifié et réenregistré
+    return m[m["fetched_at"].notna() & (m["sha256"].str.len() == 64)]
+
+
+def _fsync(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _sha(data: bytes) -> str:
@@ -66,16 +78,20 @@ def _store(r: Path, session: str, name: str, data: bytes) -> str | None:
             return "existe déjà avec un autre contenu, non réécrit"
     else:
         tmp = p.with_name(f".{name}.{os.getpid()}.tmp")
-        tmp.write_bytes(data)
         try:
+            tmp.write_bytes(data)
+            _fsync(tmp)  # sur disque avant d'être visible : jamais de fichier archivé tronqué
             os.link(tmp, p)
         finally:
-            tmp.unlink()
+            tmp.unlink(missing_ok=True)
     p.chmod(0o444)
     m = r / "manifest.csv"
     line = f"{session},{name},{_sha(data)},{len(data)},{pd.Timestamp.now(tz='UTC').isoformat(timespec='seconds')}\n"
+    head = m.read_bytes()[-1:] if m.exists() else b""
     with open(m, "a") as f:
-        f.write(("" if m.exists() and m.stat().st_size else ",".join(COLS) + "\n") + line)
+        f.write((",".join(COLS) + "\n" if not head else "" if head == b"\n" else "\n") + line)
+        f.flush()
+        os.fsync(f.fileno())
     return None
 
 
@@ -87,11 +103,10 @@ def archive(r: Path, session: str, fetchers: dict) -> list[str]:
         if name in done:
             continue
         try:
-            data = fetch()
-        except Exception as e:  # toute source en échec est nommée, les autres continuent
-            failed.append(f"{name} : {type(e).__name__} {e}")
-            continue
-        if err := _store(r, session, name, data):
+            err = _store(r, session, name, fetch())
+        except Exception as e:  # toute source ou écriture en échec est nommée, les autres continuent
+            err = f"{type(e).__name__} {e}"
+        if err:
             failed.append(f"{name} : {err}")
     return failed
 
@@ -171,7 +186,8 @@ def conversion_factor_semi(c: float, mat: pd.Timestamp, dd: pd.Timestamp, nc: fl
     def disc(i: int, d: pd.Timestamp) -> float:  # exposant i / cf + delay / (cf × jours de la période)
         return v ** -(i / 2 + _delay(d, holidays) / (2 * (d + pd.DateOffset(months=6) - d).days))
 
-    flows = sum(c / 200 * disc(i, ncd + pd.DateOffset(months=6 * i)) for i in range(k + 1)) + disc(k, mat)
+    # dates prévues comptées depuis l'échéance : une échéance au 31/08 garde ses coupons au 31/08 et au 28-29/02
+    flows = sum(c / 200 * disc(i, mat - pd.DateOffset(months=6 * (k - i))) for i in range(k + 1)) + disc(k, mat)
     return v ** -((1 + de / act1) / 2) * flows - round(c / 200 * -de / act1, 7)
 
 

@@ -97,6 +97,24 @@ def test_a_failing_source_is_named_and_the_others_are_kept(root):
     assert A.archive(root, "2026-12-11", sources(calls)) == [] and calls == ["bbssy.csv"]  # relance : le manquant seul
 
 
+def test_a_failing_write_is_named_and_leaves_no_temporary_file(root, monkeypatch):
+    def full(*a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(A.os, "link", full)
+    failed = A.archive(root, "2026-12-11", sources([]))
+    assert len(failed) == 3 + len(A.PRODUCTS) and failed[0].startswith("eurex_cf.csv : OSError")
+    assert not list((root / "2026-12-11").iterdir()) and A.manifest(root).empty
+
+
+def test_a_manifest_line_cut_by_a_power_loss_does_not_break_the_archive(root):
+    A.archive(root, "2026-12-11", sources([]))
+    m = root / "manifest.csv"
+    m.write_bytes(m.read_bytes() + b"2026-12-12,estr.csv,ab")  # ajout interrompu, sans fin de ligne
+    assert A.archive(root, "2026-12-12", sources([])) == []
+    assert set(A.manifest(root).query("session == '2026-12-12'")["file"]) >= {"estr.csv"}
+    assert A.cmd_verify() == 0
+
+
 def test_daily_exits_non_zero_and_names_the_failed_source(root, monkeypatch, capsys):
     s = pd.Timestamp("2026-12-11")
     monkeypatch.setattr(A, "sessions", lambda: [s])

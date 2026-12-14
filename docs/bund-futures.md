@@ -80,8 +80,9 @@ uv run python -m src.eurex_archive verify   # sha256 de chaque fichier contre le
   Sur la table du 2026-12-14 : 56 facteurs sur 56 à 1e-6 (FOAT 4, FBTP 17, FBTS 28, FBON 7,
   `tests/test_eurex_archive.py`). Sans le report de paiement, le BTP 3,8 % 01/07/2036 (coupon du 01/01/2036) s'écarte
   de 2e-6.
-- Limite : premier coupon des BTP supposé régulier (pas de prix BBSSY pour en déduire le début des intérêts) ; un BTP
-  dont le premier coupon tombe après la livraison ferait échouer `check`.
+- Limite : premier coupon supposé régulier pour les OAT, BTP et Bono (BBSSY ne cote que les titres allemands, d'où
+  `F.starts` déduit le début des intérêts) ; un titre neuf dont le premier coupon tombe après la livraison ferait
+  échouer `check`.
 
 ## Limites
 
