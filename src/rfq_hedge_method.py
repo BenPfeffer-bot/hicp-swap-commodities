@@ -8,7 +8,7 @@ hedge(ev, hist) -> tableau (len(ev), 4) : nominal de FGBS, FGBM, FGBL, FGBX vend
 Interdits : paramètre propre à un titre ou à une date, indicatrice de calendrier, statistique sur tout le développement.
 
 Méthode : B3 (durées partielles) × λ par classe de maturité restante (bornes BINS), λ = pente sans constante du P&L du titre sur le P&L de
-la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 3 mois.
+la couverture B3 (en bp de DV01), réestimée chaque jour sur les 24 mois précédents (end1 < t0), poids de demi-vie 3 mois. Un titre à moins d'un an (sous la première borne) garde B3.
 Puis surcouche par classe : résidu de λ·B3 régressé (ridge vers 0, α = RIDGE × moyenne de la diagonale de ZᵀKZ) sur les
 mouvements des 4 futures en bp de leur CTD et sur ces mouvements × (années − borne basse de la classe) ;
 w_k += (δ_k + δ'_k × écart) × DV01 titre / DV01 future k.
@@ -71,7 +71,7 @@ def hedge(ev: pd.DataFrame, hist: pd.DataFrame) -> np.ndarray:
         n = np.tensordot(m.astype(float), agg[:, :, 0], axes=1)
         rows = np.flatnonzero((ev["date"] == d).to_numpy())
         for b in np.unique(eb[rows]):
-            if n[b] < MIN_N:
+            if b == 0 or n[b] < MIN_N:  # classe 0 (moins d'un an) : pas de borne basse, _off vaut -inf
                 continue
             s = S[b]
             lam = s[2] / s[1]
