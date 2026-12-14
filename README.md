@@ -32,7 +32,7 @@ Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se r
 
 `python -m src.zc_curve build` (après `breakeven build`) écrit une courbe zéro-coupon HICPxT **synthétique** dans le même format : taux par pilier 1y/2y/5y/10y, indices attendus mois par mois, forwards 1y1y/2y3y/5y5y et carry/roll 1 mois (`data/snapshots/hicpxt_zc_synth_*.csv`). Aucune cotation de swap publique n'existe : c'est le point mort cash des Bund€i plus un écart ι (swap − cash, 0 par défaut) plus la saisonnalité estimée sur 10 ans de fixings recopiés d'iice (`vendor/iice/`, sha256 dans `vendor/SOURCES.toml`). Le court terme est le plus souvent extrapolé à plat, ce que signalent les séries `extrap_*`. `python -m src.zc_curve iota` affiche la sensibilité du dernier jour à ι (grille −30 à +30 bp). Formules et limites : `docs/assumptions.md`.
 
-`python -m src.linker_rv screen` (après `breakeven build`) affiche l'écran de valeur relative des Bund€i : point mort de chaque titre contre la courbe nominale, écart à la moyenne des Bund€i du jour (bp, > 0 = linker bon marché) et z-score sur 60 cotations, protocole de l'ancien `bund_rv`. Choix et limites : `docs/assumptions.md`, « Valeur relative Bund€i ».
+`python -m src.linker_rv screen` (après `breakeven build`) affiche l'écran de valeur relative des Bund€i : point mort de chaque titre contre la courbe nominale, écart à la droite en maturité ajustée le jour même sur les Bund€i vivants (bp, > 0 = linker bon marché) et z-score sur 60 cotations, protocole de l'ancien `bund_rv`. Choix et limites : `docs/assumptions.md`, « Valeur relative Bund€i ».
 
 ## ML gelé (décision D7, 2026-12-11)
 
