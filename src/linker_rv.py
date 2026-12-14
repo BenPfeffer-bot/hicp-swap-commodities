@@ -62,11 +62,18 @@ def cmd_screen() -> int:
     t = t.assign(signal=t["z"].map(lambda z: "bon marché" if z > Z_IN else "cher" if z < -Z_IN else ""))
     k = t["basket"].iloc[0]
     since = p.loc[p["basket"] == k, "date"].min()  # entrées et sorties définitives : un panier ne revient pas
-    print(f"Bund€i au {d.date()} : résidu = droite en maturité du jour − point mort du titre (bp, > 0 = linker bon "
-          f"marché contre le nominal), z sur {W} obs., |z| > {Z_IN} = classement, pas un test à 5 %. "
+    print(f"Bund€i au {d.date()} : résidu = droite en maturité du jour − point mort du titre (bp) ; signal = titre cher "
+          f"ou bon marché par rapport à son historique sur {W} obs. (z), pas le signe du résidu ; "
+          f"|z| > {Z_IN} = classement, pas un test à 5 %. "
           f"Panier : {len(k.split(','))} titres depuis le {since.date()}.")
     print(t[["isin", "maturity", "years", "b_sa", "resid_bp", "z", "signal"]].to_string(
         index=False, float_format=lambda v: f"{v:.2f}", formatters={"maturity": lambda m: f"{m.date()}"}))
+    if len(t) == 3:  # 1 degré de liberté : une seule idée, le corps du papillon contre ses deux ailes
+        w = t.sort_values("years")
+        body = w.iloc[1]
+        z = f"{body['z']:.2f}".replace("-", "−").replace(".", ",")
+        print(f"\npapillon {'/'.join(str(m.year) for m in w['maturity'])} : {body['maturity'].year} "
+              f"{body['signal'] or 'ni cher ni bon marché'}, z {z}")
     return 0
 
 

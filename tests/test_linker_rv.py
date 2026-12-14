@@ -91,6 +91,7 @@ def test_screen(tmp_path, monkeypatch, capsys):
     assert L.cmd_screen() == 0
     out = capsys.readouterr().out
     assert all(i in out for i in (I26, I30, I46)) and "3 titres" in out
+    assert "papillon 2026/2030/2046 : 2030 " in out
 
 
 @pytest.fixture(scope="module")
