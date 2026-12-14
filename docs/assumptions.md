@@ -95,3 +95,15 @@ Lecture : ι passe un pour un dans les piliers, exactement par construction (zc_
 ## Taux nominaux EGB (étapes 3 et suivantes)
 
 Courbe Bund et spreads pays, valeur relative Bund, futures Eurex, adjudications et couverture RFQ ont déménagé le 2026-12-14, avec leurs hypothèses, dans le dépôt privé `BenPfeffer-bot/egb-desk` (historique conservé). La courbe nominale Bund qu'utilise le point mort reste dans `src/breakeven.py`.
+
+## Valeur relative Bund€i
+
+Code : `src/linker_rv.py`, commande `python -m src.linker_rv screen` après `breakeven build`. Choix de module : `docs/adr/0001-linker-rv-module.md`.
+
+- Point mort par titre = `b_sa` de `breakeven.bond_level` : flux réels actualisés sur la courbe nominale Svensson Bundesbank du jour, point mort plat sur la vie du titre, saisonnalité retirée avec les seuls HICPxT publiés à t. Chaque flux est comparé au nominal de même date (courbe interpolée), pas à un Bund voisin. Cotations incohérentes (`quote_consistency`) et titres à moins de 6 mois déjà exclus.
+- Vivant à t : déjà coté à t et à plus d'un an de l'échéance (comme `bund_rv`). Rien de futur.
+- resid_bp = 100·(moyenne des `b_sa` vivants du jour − `b_sa` du titre) : > 0 = point mort sous les autres = linker bon marché contre le nominal. Moyenne et non médiane (protocole `bund_rv`) : avec 3 titres la médiane donne un résidu nul au titre du milieu.
+- Un titre vivant sans cotation ce jour-là : résidu NaN pour tous (la moyenne ne change pas de panier), jour sauté par le z. Moins de 2 vivants : NaN (2012-03 → 2014-04, un seul titre).
+- z : protocole `bund_rv` (`c578dde`), 60 dernières observations valides, celle du jour comprise ; écran |z| > 2. Le z repart à chaque changement de panier (émission, passage sous un an), sinon le saut de la moyenne passe dans tous les z.
+- Paniers depuis 2012 : 7 ; depuis 2025-04-15, trois titres (2030, 2033, 2046) : le résidu n'a que 2 degrés de liberté, c'est un papillon. Le résidu garde la pente du point mort (le 2046 est en moyenne 15 bp au-dessus) ; le z, centré sur l'historique du titre, la neutralise. Les titres à 1-2 ans sont bruités (écart-type du résidu du 2023 : 35 bp).
+- Données au 2026-12-14 : 12 714 titre-jours, z défini sur 10 942, |z| > 2 sur 11,7 %. Pas de backtest, de coûts ni de snapshot : un écran, pas une stratégie testée.
