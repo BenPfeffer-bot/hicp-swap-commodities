@@ -1,7 +1,7 @@
 # Instantanés recopiés d'autres repos (plan A8, forme 2). Un test vérifie chaque sha256.
 [iice_hicpxt_ea]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "ebd49971965778c8a4d1aabf40502b4246435ad1"
+commit = "1fb8c310034c7b462bfeb9e73e95719e3b80b66e"
 source_path = "data/fixings/HICPXT_EA.csv"
 path = "iice/HICPXT_EA.csv"
 sha256 = "d3f6bc03e007b6189e0dd6e552393368f9c7233e1379cd209d22ead00e1c2d7a"
@@ -9,7 +9,7 @@ copied_on = "2026-12-11"
 
 [iice_dbr_ei]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "ebd49971965778c8a4d1aabf40502b4246435ad1"
+commit = "1fb8c310034c7b462bfeb9e73e95719e3b80b66e"
 source_path = "data/conventions/DBR_EI.toml"
 path = "iice/conventions/DBR_EI.toml"
 sha256 = "57e8f52e683fd1d75a3d6d68896d3325244d5b83fdfb1da98e6091f09698df9a"
@@ -17,7 +17,7 @@ copied_on = "2026-12-14"
 
 [iice_de0001030542]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "ebd49971965778c8a4d1aabf40502b4246435ad1"
+commit = "1fb8c310034c7b462bfeb9e73e95719e3b80b66e"
 source_path = "data/instruments/DE0001030542.toml"
 path = "iice/instruments/DE0001030542.toml"
 sha256 = "42ef6df91693d0c0900b5438e79cdafb53ed4b8000917b3302bb4dec105c66a9"
@@ -25,7 +25,7 @@ copied_on = "2026-12-14"
 
 [iice_de0001030559]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "ebd49971965778c8a4d1aabf40502b4246435ad1"
+commit = "1fb8c310034c7b462bfeb9e73e95719e3b80b66e"
 source_path = "data/instruments/DE0001030559.toml"
 path = "iice/instruments/DE0001030559.toml"
 sha256 = "e3bed94dbc7e6f3a3864644c1e63633f2e32c0d0350d6380368de0e35ed0bef1"
@@ -33,7 +33,7 @@ copied_on = "2026-12-14"
 
 [iice_de0001030567]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "ebd49971965778c8a4d1aabf40502b4246435ad1"
+commit = "1fb8c310034c7b462bfeb9e73e95719e3b80b66e"
 source_path = "data/instruments/DE0001030567.toml"
 path = "iice/instruments/DE0001030567.toml"
 sha256 = "03b4f9d7b1088c5d1a6c80a537d9f78fb73e57c2c38bca00ad76d0ca59fb6414"
@@ -41,7 +41,7 @@ copied_on = "2026-12-14"
 
 [iice_de0001030575]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "ebd49971965778c8a4d1aabf40502b4246435ad1"
+commit = "1fb8c310034c7b462bfeb9e73e95719e3b80b66e"
 source_path = "data/instruments/DE0001030575.toml"
 path = "iice/instruments/DE0001030575.toml"
 sha256 = "841e53542b162af77b7f37ba3eb14ac1f0a34da83e7227b9d8e90dab88d1d83f"
@@ -49,7 +49,7 @@ copied_on = "2026-12-14"
 
 [iice_de0001030583]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "ebd49971965778c8a4d1aabf40502b4246435ad1"
+commit = "1fb8c310034c7b462bfeb9e73e95719e3b80b66e"
 source_path = "data/instruments/DE0001030583.toml"
 path = "iice/instruments/DE0001030583.toml"
 sha256 = "ea89719ea4ccdc73c7ecd84da6949c0b109d5542ea3840956e0e2346e568122b"
@@ -57,7 +57,7 @@ copied_on = "2026-12-14"
 
 [iice_finanzagentur_bj2015]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "ebd49971965778c8a4d1aabf40502b4246435ad1"
+commit = "1fb8c310034c7b462bfeb9e73e95719e3b80b66e"
 source_path = "data/golden/finanzagentur/archiv_referenzindex_bj2015.csv"
 path = "iice/golden/finanzagentur/archiv_referenzindex_bj2015.csv"
 sha256 = "8329372569ed951458928e0f03540db6f707fb6620120e49a77d4f2d8523b9ae"
@@ -65,7 +65,7 @@ copied_on = "2026-12-14"
 
 [iice_finanzagentur_bj2025]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "ebd49971965778c8a4d1aabf40502b4246435ad1"
+commit = "1fb8c310034c7b462bfeb9e73e95719e3b80b66e"
 source_path = "data/golden/finanzagentur/archiv_referenzindex_bj2025.csv"
 path = "iice/golden/finanzagentur/archiv_referenzindex_bj2025.csv"
 sha256 = "105f9b312a72801b1074a830cba8b32e8b2146208ad736b00edd205fb8a2b157"

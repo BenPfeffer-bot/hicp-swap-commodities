@@ -16,7 +16,7 @@ import pandas as pd
 from src import breakeven as B
 
 BOND_LEVEL = B.REPORT_DIR / "bond_level.parquet"
-W, Z_IN = 60, 2.0  # protocole bund_rv (c578dde:src/bund_rv.py), repris tel quel avant tout résultat
+W, Z_IN = 60, 2.0  # protocole bund_rv (b62b1a2:src/bund_rv.py), repris tel quel avant tout résultat
 
 
 def zscore(x: pd.Series) -> pd.Series:
