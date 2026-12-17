@@ -1,0 +1,82 @@
+{
+ "Id": 8090,
+ "COD": "IPCA8090",
+ "Operacion": {
+  "Id": 18,
+  "Nombre": "Índice de Precios de Consumo Armonizado (IPCA)",
+  "Codigo": "IPCA"
+ },
+ "Nombre": "Total Nacional. Índice general. Variación anual. ",
+ "Decimales": 1,
+ "Periodicidad": {
+  "Id": 1,
+  "Nombre": "Mensual",
+  "Codigo": "M"
+ },
+ "Publicacion": {
+  "Id": 9,
+  "Nombre": "Índices de Precios de Consumo Armonizado",
+  "Periodicidad": {
+   "Id": 1,
+   "Nombre": "Mensual",
+   "Codigo": "M"
+  },
+  "PubFechaAct": {
+   "Id": 12753,
+   "Nombre": "Índices de Precios de Consumo Armonizado. Noviembre 2026",
+   "Fecha": 1797321600000,
+   "FK_Periodo": 11,
+   "Anyo": 2026
+  }
+ },
+ "Clasificacion": {
+  "Id": 120,
+  "Nombre": "Base 2025 (IPC, IPCA)",
+  "Fecha": 1769727600000
+ },
+ "Escala": {
+  "Id": 1,
+  "Nombre": " ",
+  "Factor": "1E0",
+  "Codigo": null,
+  "Abrev": null
+ },
+ "Unidad": {
+  "Id": 135,
+  "Nombre": "Tasas",
+  "Codigo": null,
+  "Abrev": null
+ },
+ "MetaData": [
+  {
+   "Id": 16473,
+   "Variable": {
+    "Id": 349,
+    "Nombre": "Total Nacional",
+    "Codigo": "NAC"
+   },
+   "Nombre": "Total Nacional",
+   "Codigo": "00"
+  },
+  {
+   "Id": 304092,
+   "Variable": {
+    "Id": 762,
+    "Nombre": "Grupos ECOICOP",
+    "Codigo": ""
+   },
+   "Nombre": "Índice general",
+   "Codigo": "00"
+  },
+  {
+   "Id": 74,
+   "Variable": {
+    "Id": 3,
+    "Nombre": "Índices y Tasas",
+    "Codigo": "1"
+   },
+   "Nombre": "Variación anual",
+   "Codigo": "2"
+  }
+ ]
+}

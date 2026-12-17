@@ -38,3 +38,6 @@ RELEASES = Schema("releases.parquet", ("release_date", "indicator", "ref_period"
 CONTROLS = Schema("controls.parquet", ("date", "series", "value", "unit", "source", "after_bbk"),
                   key=("series", "date"))
 PANEL = Schema("panel.parquet", ("be_10y", "dbe_10y", "be_5y", "dbe_5y", "lp_brent", "r_brent"))
+OFFICIAL_RELEASES = Schema("official_releases.csv", ("country", "ref_period", "stage", "value", "unit", "source",
+                                                     "published_at_utc", "note"),
+                           key=("country", "ref_period", "source"))
