@@ -4,7 +4,7 @@ Comment l'inflation implicite euro réagit aux commodités et aux publications m
 
 La cible visée est le swap HICPxT zéro-coupon 1y. Sans données sous licence, le projet reconstruit un **point mort d'inflation allemand 10y** (5y en exploratoire) à partir de sources publiques : Bund€i de la Bundesbank contre la courbe nominale Svensson. Le pipeline accepte une autre cible via `--target`.
 
-Les obligations d'État euro en taux nominaux (courbe Bund et spreads pays, valeur relative Bund, futures Eurex et leur archive quotidienne, adjudications, couverture RFQ) ont déménagé le 2026-12-14 dans le dépôt privé `BenPfeffer-bot/egb-desk`, historique conservé. La courbe nominale Bund du point mort reste dans `src/breakeven.py`.
+Les taux nominaux (courbe Bund et spreads pays, valeur relative Bund, futures, adjudications) sont hors du périmètre de ce dépôt depuis le 2026-12-14. La courbe nominale Bund du point mort reste dans `src/breakeven.py`.
 
 ## Résultats (données jusqu'au 2026-11-27)
 

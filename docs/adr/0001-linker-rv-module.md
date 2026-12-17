@@ -3,7 +3,7 @@
 Date : 2026-12-14. Statut : proposé (accepté au merge de Ben).
 
 ## Contexte
-`bund_rv` (valeur relative des Bunds nominaux) a quitté ce repo pour `egb-desk` le 2026-12-14. Ben veut le même écran pour les Bund€i : quel linker est cher ou bon marché contre le nominal. Le point mort par titre existe déjà : `breakeven.bond_level` (`b_sa`, point mort plat contre la courbe nominale Svensson Bundesbank, corrigé de la saisonnalité), écrit dans `data/work/breakeven/bond_level.parquet`.
+`bund_rv` (valeur relative des Bunds nominaux) a quitté ce dépôt le 2026-12-14. Ben veut le même écran pour les Bund€i : quel linker est cher ou bon marché contre le nominal. Le point mort par titre existe déjà : `breakeven.bond_level` (`b_sa`, point mort plat contre la courbe nominale Svensson Bundesbank, corrigé de la saisonnalité), écrit dans `data/work/breakeven/bond_level.parquet`.
 
 ## Deux formes envisagées
 1. Une commande `screen` de plus dans `src/breakeven.py` (1 338 lignes, déjà probe/fetch/build/diagnose/diagnose-ns).

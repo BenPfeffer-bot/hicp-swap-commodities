@@ -93,9 +93,9 @@ Commande : `python -m src.zc_curve iota` (dernier jour de `bond_level.parquet`, 
 
 Lecture : ι passe un pour un dans les piliers, exactement par construction (zc_p = point mort cash + ι_p à pilier entier), et dans les forwards à l'ordre 1 : sur les 3 205 dates de 2014-04 à 2026-12, à ι = ±30 bp, l'écart à +ι reste sous 0,013 bp pour le 1y1y et 0,002 bp pour le 5y5y. Un ι parallèle ne change donc pas la pente et déplace tout le niveau. Le carry 1 mois, lui, bouge d'environ +ι/(12·p) : le mois qui entre dans la fenêtre court au taux déplacé (au plus 2,7 bp sur le 1y, 1,4 sur le 2y, 0,5 sur le 5y et 0,3 sur le 10y à ι = ±30 bp sur l'historique). Toute lecture d'un niveau de la courbe synthétique porte cette incertitude de ±ι ; les variations dans le temps n'en dépendent pas tant que ι est constant.
 
-## Taux nominaux EGB (étapes 3 et suivantes)
+## Taux nominaux (étapes 3 et suivantes)
 
-Courbe Bund et spreads pays, valeur relative Bund, futures Eurex, adjudications et couverture RFQ ont déménagé le 2026-12-14, avec leurs hypothèses, dans le dépôt privé `BenPfeffer-bot/egb-desk` (historique conservé). La courbe nominale Bund qu'utilise le point mort reste dans `src/breakeven.py`.
+Les taux nominaux (courbe Bund et spreads pays, valeur relative Bund, futures, adjudications) sont hors du périmètre de ce dépôt depuis le 2026-12-14. La courbe nominale Bund qu'utilise le point mort reste dans `src/breakeven.py`.
 
 ## Valeur relative Bund€i
 
