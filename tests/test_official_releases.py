@@ -17,6 +17,7 @@ from src import official_releases as off
 
 FIX = Path(__file__).parent / "fixtures" / "official_releases"
 NOV = "2026-11"
+REAL_FLASH_PAGE = off.flash_page
 
 
 def text(name: str) -> str:
@@ -62,7 +63,7 @@ def test_eurostat_api_broken_format_raises(breakage, message):
     j = js("eurostat_api.json")
     breakage(j)
     with pytest.raises((ValueError, KeyError), match=message):
-        off.parse_eurostat_api(j)
+        off.pick(off.parse_eurostat_api(j), "de", NOV)
 
 
 # --- Eurostat, page du flash -----------------------------------------------------------
@@ -114,11 +115,28 @@ def test_insee_revision_takes_the_new_value_and_its_date():
     assert (octo["value"], octo["published_at_utc"]) == (3.8, "2026-12-11T07:45:00Z")
 
 
+def test_insee_value_withdrawn_by_the_last_version_disappears():
+    obs = 'TIME_PERIOD="2026-10" OBS_VALUE="3.7" OBS_STATUS="A"'
+    xml = text("insee.xml")
+    assert xml.count(obs) == 2  # version de décembre, puis de novembre
+    for gone in ('TIME_PERIOD="2026-10" OBS_VALUE="" OBS_STATUS="O"', 'TIME_PERIOD="2026-08" OBS_VALUE="2.6" OBS_STATUS="A"'):
+        rows = off.parse_insee(xml.replace(obs, gone, 1))
+        assert "2026-10" not in {r["ref_period"] for r in rows}
+        assert at(rows)["value"] == 3.1
+
+
+def test_insee_month_given_twice_in_a_version_raises():
+    xml = text("insee.xml").replace('TIME_PERIOD="2026-10" OBS_VALUE="3.7"', 'TIME_PERIOD="2026-11" OBS_VALUE="3.7"', 1)
+    with pytest.raises(ValueError, match="double"):
+        off.parse_insee(xml)
+
+
 @pytest.mark.parametrize("old, new, message", [
     ('IDBANK="011812232"', 'IDBANK="011812231"', "011812232"),
     ("Glissement annuel", "Indice", "Glissement annuel"),
     ('OBS_QUAL="DEF"', 'OBS_QUAL="SD"', "SD"),
     (' OBS_QUAL="DEF"', "", "OBS_QUAL"),
+    ('OBS_STATUS="A"', 'OBS_STATUS="P"', "statut inattendu : 'P'"),
     ('OBS_VALUE="3.1"', 'OBS_VALUE="n.d."', "n.d."),
     (' validFromDate="2026-12-11T08:45:00"', "", "validFromDate"),
 ])
@@ -126,7 +144,7 @@ def test_insee_broken_format_raises(old, new, message):
     xml = text("insee.xml")
     assert old in xml
     with pytest.raises((ValueError, KeyError), match=message):
-        off.parse_insee(xml.replace(old, new))
+        off.pick(off.parse_insee(xml.replace(old, new)), "fr", NOV)
 
 
 # --- INE -------------------------------------------------------------------------------
@@ -143,6 +161,15 @@ def test_ine_provisional_is_flash():
     assert at(off.parse_ine(js("ine_series.json"), d))["stage"] == "flash"
 
 
+def test_ine_flash_publication_with_a_final_value_raises():
+    s, d = js("ine_series.json"), js("ine_data.json")
+    s["Publicacion"]["PubFechaAct"]["Nombre"] = "Índices de Precios de Consumo Armonizado. Avance. Noviembre 2026"
+    with pytest.raises(ValueError, match="Avance"):
+        off.parse_ine(s, d)
+    d["Data"][-1]["T3_TipoDato"] = "Provisional"
+    assert at(off.parse_ine(s, d))["stage"] == "flash"
+
+
 @pytest.mark.parametrize("breakage, message", [
     (lambda d: d.update(T3_Unidad="Índice"), "Índice"),
     (lambda d: d["MetaData"][2].update(Nombre="Variación mensual"), "Variación anual"),
@@ -155,7 +182,7 @@ def test_ine_broken_format_raises(breakage, message):
     d = js("ine_data.json")
     breakage(d)
     with pytest.raises((ValueError, KeyError), match=message):
-        off.parse_ine(js("ine_series.json"), d)
+        off.pick(off.parse_ine(js("ine_series.json"), d), "es", NOV)
 
 
 # --- Istat -----------------------------------------------------------------------------
@@ -176,7 +203,7 @@ def test_istat_broken_format_raises(old, new, message):
     csv = text("istat.csv")
     assert old in csv
     with pytest.raises((ValueError, KeyError), match=message):
-        off.parse_istat(csv.replace(old, new))
+        off.pick(off.parse_istat(csv.replace(old, new)), "it", NOV)
 
 
 # --- extraction complète ---------------------------------------------------------------
@@ -201,7 +228,16 @@ def web(monkeypatch, tmp_path):
     monkeypatch.setattr(off.requests, "get", lambda url, **kw: Resp(bodies[url]))
     monkeypatch.setattr(off, "flash_page", lambda month: text("eurostat_flash.html") if month == NOV else None)
     monkeypatch.setattr(off, "OUT", tmp_path / "official_releases.csv")
+    on(monkeypatch, "2026-12-17")
     return bodies
+
+
+def on(monkeypatch, day: str) -> None:
+    monkeypatch.setattr(off, "_today", lambda: pd.Timestamp(day), raising=False)
+
+
+def written() -> pd.DataFrame:
+    return pd.read_csv(off.OUT, dtype=str, keep_default_na=False)
 
 
 def test_fetch_is_byte_identical_and_complete(web):
@@ -238,6 +274,95 @@ def test_fetch_flash_page_not_found_after_release_exits_1(web, monkeypatch, caps
     assert "introuvable" in capsys.readouterr().out
 
 
+def test_fetch_gives_up_on_a_flash_page_that_stays_down(web, monkeypatch, capsys):
+    """HTTP 503 permanent : l'attente est bornée et les sources déjà lues sont écrites."""
+    class Down:
+        status_code, headers, text = 503, {}, ""
+
+    class Session:
+        def get(self, url, **kw):
+            return Down()
+
+    clock = [0.0]
+
+    def sleep(s):
+        clock[0] += s
+        if clock[0] > 3600:
+            pytest.fail("toujours en attente après une heure")
+
+    live = off._Live
+    monkeypatch.setattr(off, "_Live", lambda network: live(network, session=Session(), sleep=sleep, clock=lambda: clock[0]))
+    monkeypatch.setattr(off, "flash_page", REAL_FLASH_PAGE)
+    assert off.fetch() == 1
+    df = written()
+    assert (df[df["source"].isin(["Eurostat API", "INSEE", "INE", "Istat"])]["value"] != "").all()
+    assert df[df["source"] == "Eurostat flash"]["note"].str.startswith("échec").all()
+    assert "ÉCHEC Eurostat flash" in capsys.readouterr().out
+
+
+def test_fetch_refuses_two_rows_for_the_same_month(web, capsys):
+    web[off.ISTAT_URL] += "IT1:168_761_DF_DCSP_IPCA1B2025_1(1.0),M,IT,87,7,00,2026-11,9.9,,,,,,,,,,\n"
+    assert off.fetch() == 1
+    assert written().set_index("source").loc["Istat", "value"] == ""
+    assert "double" in capsys.readouterr().out
+
+
+def flagged(month_index: int) -> str:
+    return json.dumps(js("eurostat_api.json") | {"status": {str(month_index): "p"}})
+
+
+def test_fetch_ignores_an_unexpected_status_on_another_month(web):
+    web[off.EUROSTAT_URL] = flagged(0)  # DE 2026-01
+    web[off.ISTAT_URL] = web[off.ISTAT_URL].replace("2026-08,3.2,,", "2026-08,3.2,r,")
+    assert off.fetch() == 0
+
+
+def test_fetch_unexpected_status_on_the_month_drops_only_that_country(web, capsys):
+    web[off.EUROSTAT_URL] = flagged(10)  # DE 2026-11
+    assert off.fetch() == 1
+    api = written().query("source == 'Eurostat API'").set_index("country")
+    assert api.loc["de", "value"] == "" and api.loc["de", "note"].startswith("échec")
+    assert list(api["value"]) == ["", "4.1", "3.1", "5.6"]
+    assert "statut inattendu : 'p'" in capsys.readouterr().out
+
+
+DEC = "2026-12"  # règle : 7 janvier 2027 ; Eurostat l'annonce pour le 6
+
+
+def test_fetch_on_flash_day_takes_the_new_month_before_the_api(web, monkeypatch):
+    page = text("eurostat_flash.html").replace("Nov 26", "Dec 26").replace("2026-12-01T", "2027-01-06T")
+    monkeypatch.setattr(off, "flash_page", lambda month: page if month == DEC else text("eurostat_flash.html"))
+    on(monkeypatch, "2027-01-06")
+    assert off.fetch() == 3
+    df = written()
+    assert set(df["ref_period"]) == {DEC}
+    assert list(df[df["source"] == "Eurostat flash"]["value"]) == ["2.7", "4.1", "3.2", "5.6"]
+    assert (df[df["source"] == "Eurostat API"]["value"] == "").all()
+
+
+def test_fetch_says_when_an_expected_flash_is_not_out(web, monkeypatch, capsys):
+    on(monkeypatch, "2027-01-06")
+    assert off.fetch() == 3
+    out = capsys.readouterr().out
+    assert set(written()["ref_period"]) == {DEC}
+    assert "INCOMPLET 2026-12" in out and "attendu vers le 2027-01-07" in out
+
+
+@pytest.mark.parametrize("day, month", [
+    ("2026-11-26", "2026-10"), ("2026-11-27", NOV), ("2026-12-31", NOV), ("2027-01-01", NOV), ("2027-01-05", NOV),
+    ("2027-01-06", DEC), ("2027-01-27", DEC), ("2027-01-28", "2027-01"),
+])
+def test_due_month_allows_one_business_day_before_the_rule(day, month):
+    assert off.due_month(pd.Timestamp(day)) == month
+
+
+def test_month_before_the_first_one_read_is_refused(web, capsys):
+    with pytest.raises(SystemExit) as exc:
+        off.main(["fetch", "--month", "2025-12"])
+    assert exc.value.code == 2
+    assert "2026-01" in capsys.readouterr().err
+
+
 def test_flash_page_never_asks_for_a_future_date(monkeypatch):
     asked = []
     monkeypatch.setattr(off._Live, "request", lambda self, url: asked.append(url))
@@ -248,8 +373,17 @@ def test_fetch_http_error_exits_1(web, monkeypatch):
     def down(url, **kw):
         raise requests.ConnectionError("down")
     monkeypatch.setattr(off.requests, "get", down)
-    assert off.fetch(NOV) == 1
-    with pytest.raises(SystemExit):  # aucun mois connu et aucun demandé
+    assert off.fetch() == 1
+    assert set(written()["ref_period"]) == {NOV}
+
+
+def test_interrupted_fetch_leaves_no_previous_file(web, monkeypatch):
+    off.fetch()
+
+    def stop(month):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(off, "flash_page", stop)
+    with pytest.raises(KeyboardInterrupt):
         off.fetch()
     assert not off.OUT.exists()  # `compare` ne doit pas relire l'extraction précédente
 
@@ -294,3 +428,24 @@ def test_compare_flags_stale_pipeline_and_missing_us_month(cached, capsys):
     assert next(ln for ln in out.splitlines() if ln.startswith("| fr")).endswith("| pipeline |")  # colonne « absent »
     assert "alfred_cpiaucsl ne contient pas 2026-11" in out
 
+
+def line(out: str, country: str) -> str:
+    return next(ln for ln in out.splitlines() if ln.startswith(f"| {country}"))
+
+
+def test_compare_national_source_against_the_api(cached, capsys):
+    df = pd.read_csv(off.OUT)
+    df.loc[df["source"] == "INSEE", "value"] = 3.3
+    df.to_csv(off.OUT, index=False)
+    off.compare()
+    assert "INSEE - Eurostat API = +0.2" in line(capsys.readouterr().out, "fr")
+
+
+def test_compare_never_says_none_when_a_value_is_missing(cached, capsys):
+    df = pd.read_csv(off.OUT)
+    df.loc[df["source"] == "Eurostat flash", "value"] = None
+    df.to_csv(off.OUT, index=False)
+    assert off.compare() == 3
+    es = line(capsys.readouterr().out, "es")
+    assert "aucun" not in es
+    assert "non comparable : Eurostat API - Eurostat flash, INE - Eurostat flash" in es

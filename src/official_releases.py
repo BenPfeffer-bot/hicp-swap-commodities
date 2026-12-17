@@ -6,7 +6,8 @@ Usage
     uv run python -m src.official_releases compare                   # écarts ; lit aussi le cache de data_macro
 
 Une ligne par pays et par source : taux annuel (%), stade, heure de publication UTC. Sans `--month`,
-le mois est le plus récent connu des sources. Une valeur absente reste vide et `note` dit pourquoi.
+le mois est le plus récent connu des sources, ou celui du flash zone euro dont la date est arrivée
+(`due_month`). Une valeur absente reste vide et `note` dit pourquoi.
 
 Sources et documentation
 ------------------------
@@ -20,7 +21,8 @@ Sources et documentation
 - Destatis : non couvert, l'API GENESIS-Online exige un compte :
   https://genesis.destatis.de/datenbank/online/docs/GENESIS-Webservices_Introduction.pdf (2.1.3)
 
-Codes de sortie : 0 complet ; 1 source injoignable ou format inattendu ; 3 valeur absente pour le mois.
+Codes de sortie : 0 complet ; 1 source injoignable ou format inattendu ; 2 argument refusé ;
+3 valeur absente pour le mois.
 """
 
 from __future__ import annotations
@@ -57,6 +59,8 @@ ISTAT_KEY = {"FREQ": "M", "REF_AREA": "IT", "DATA_TYPE": "87", "MEASURE": "7", "
 
 EUROSTAT_FLASH, EUROSTAT_API, DESTATIS = "Eurostat flash", "Eurostat API", "Destatis"
 UNIT = "% a/a"
+UNEXPECTED = "statut inattendu"
+FLASH_MAX_SECONDS = 600  # attente totale sur les pages du flash ; le quota se rétablit en 3 min environ
 
 
 # ---------------------------------------------------------------------------
@@ -81,8 +85,8 @@ def _month(s: str) -> str:
 
 
 def _stage(code: str, stages: dict[str, str]) -> str:
-    expect(code in stages, f"statut inattendu : {code!r}")
-    return stages[code]
+    """Stade, ou le statut inattendu tel quel : `pick` ne le refuse que pour le mois demandé."""
+    return stages.get(code, f"{UNEXPECTED} : {code!r}")
 
 
 def _utc(ts: pd.Timestamp) -> str:
@@ -93,6 +97,16 @@ def _utc(ts: pd.Timestamp) -> str:
 def _row(country: str, month: str, stage: str, value: float, published: str = "", note: str = "") -> dict:
     return {"country": country, "ref_period": month, "stage": stage, "value": value,
             "published_at_utc": published, "note": note}
+
+
+def pick(rows: list[dict], country: str, month: str) -> dict | None:
+    """Ligne du pays pour le mois ; None si la source ne l'a pas."""
+    hits = [r for r in rows if (r["country"], r["ref_period"]) == (country, month)]
+    expect(len(hits) < 2, f"{country} {month} en double : {[r['value'] for r in hits]}")
+    if not hits:
+        return None
+    expect(not hits[0]["stage"].startswith(UNEXPECTED), f"{country} {month}, {hits[0]['stage']}")
+    return hits[0]
 
 
 def parse_eurostat_api(j: dict) -> list[dict]:
@@ -149,7 +163,7 @@ def parse_flash_page(html: str, month: str) -> list[dict]:
 
 
 def parse_insee(xml: str) -> list[dict]:
-    """Toutes les versions publiées : chaque mois porte l'heure où sa valeur actuelle est parue."""
+    """Valeurs de la dernière version ; chacune porte l'heure de la version où elle est parue."""
     root = ET.fromstring(xml)
     versions = [d for d in root if d.tag.endswith("}DataSet")]
     expect(bool(versions), "aucun DataSet")
@@ -162,15 +176,19 @@ def parse_insee(xml: str) -> list[dict]:
                f"série mensuelle « Glissement annuel… 00 - Ensemble » attendue : {s['TITLE_FR']}")
         # validFromDate est en heure de Paris, sans fuseau écrit (comparé à l'en-tête HTTP Date)
         published = _utc(pd.Timestamp(d.attrib["validFromDate"]).tz_localize("Europe/Paris"))
-        for o in series[0].findall("Obs"):
-            if o.attrib["OBS_STATUS"] == "O":  # valeur manquante
+        obs = series[0].findall("Obs")
+        months = [o.attrib["TIME_PERIOD"] for o in obs]
+        expect(len(set(months)) == len(months), f"mois en double dans la version du {published}")
+        previous, rows = rows, {}  # chaque version est complète : un mois qui n'y est plus est retiré
+        for o in obs:
+            status = o.attrib["OBS_STATUS"]
+            if status == "O":  # valeur manquante
                 continue
-            expect(o.attrib["OBS_STATUS"] == "A", f"statut inattendu : {o.attrib['OBS_STATUS']!r}")
             month, value = _month(o.attrib["TIME_PERIOD"]), _num(o.attrib["OBS_VALUE"])
-            stage = _stage(o.attrib["OBS_QUAL"], {"DEF": "final", "P": "flash"})
-            old = rows.get(month)
-            if old is None or (old["value"], old["stage"]) != (value, stage):
-                rows[month] = _row("fr", month, stage, value, published)
+            stage = _stage(o.attrib["OBS_QUAL"], {"DEF": "final", "P": "flash"}) if status == "A" else _stage(status, {})
+            old = previous.get(month)
+            same = old is not None and (old["value"], old["stage"]) == (value, stage)
+            rows[month] = old if same else _row("fr", month, stage, value, published)
     return list(rows.values())
 
 
@@ -190,6 +208,8 @@ def parse_ine(series: dict, data: dict) -> list[dict]:
         expect(re.fullmatch(r"M\d{2}", o["T3_Periodo"]) is not None, f"période inattendue : {o['T3_Periodo']}")
         month = _month(f"{o['Anyo']}-{o['T3_Periodo'][1:]}")
         stage = _stage(o["T3_TipoDato"], {"Definitivo": "final", "Provisional": "flash"})
+        expect(month != last or stage == "flash" or "avance" not in pub["Nombre"].lower(),
+               f"publication « {pub['Nombre']} » mais valeur {o['T3_TipoDato']!r}")
         rows.append(_row("es", month, stage, _num(o["Valor"]), published if month == last else "",
                          "" if month == last else "heure non donnée pour un mois antérieur"))
     return rows
@@ -221,13 +241,26 @@ def _get(url: str, **headers) -> requests.Response:
     return resp
 
 
+def _today() -> pd.Timestamp:
+    """Date du jour à Bruxelles, sans heure, comme les dates de règle de `data_macro`."""
+    return pd.Timestamp(pd.Timestamp.now(tz="Europe/Brussels").date())
+
+
 class _Live(fv.Fetcher):
-    """Comme `Fetcher`, sans cache : une page demandée avant sa parution n'y reste pas comme « introuvable »."""
+    """Comme `Fetcher`, avec une attente bornée et sans cache : une page demandée avant sa parution
+    n'y reste pas comme « introuvable »."""
 
     html: str | None = None
 
+    def _wait_seconds(self, headers) -> float:
+        w = super()._wait_seconds(headers)
+        if self.clock() + w - self.started > FLASH_MAX_SECONDS:
+            raise fv.FetchBlocked(f"pages du flash indisponibles (quota ou HTTP 5xx) : encore {w:.0f} s à attendre, "
+                                  f"plafond {FLASH_MAX_SECONDS} s")
+        return w
+
     def get(self, d: pd.Timestamp, suffix: str = "ap") -> str | None:
-        if d.date() > pd.Timestamp.now(tz="Europe/Brussels").date():
+        if d > _today():
             return None
         resp = self.request(fv.url_for(d, suffix))
         if resp.status_code != 200:
@@ -255,22 +288,25 @@ SOURCES = {
 # ---------------------------------------------------------------------------
 # Commandes
 # ---------------------------------------------------------------------------
+def due_month(today: pd.Timestamp) -> str:
+    """Dernier mois dont le flash zone euro a pu paraître : la règle peut retarder d'un jour ouvré."""
+    months = pd.period_range(end=today, periods=3, freq="M")
+    return max(str(m) for m in months if dm.rule_flash_ea(m.to_timestamp()) - dm.BDAY <= today)
+
+
 def fetch(month: str | None = None) -> int:
     OUT.unlink(missing_ok=True)  # un échec ne laisse pas l'extraction précédente à `compare`
     failed: dict[str, str] = {}
 
-    def attempt(source: str, read) -> list[dict]:
+    def attempt(what: str, read):
         try:
             return read()
         except Exception as exc:  # noqa: BLE001 — on agrège puis exit != 0
-            failed[source] = f"{type(exc).__name__}: {exc}"
-            return []
+            failed[what] = f"{type(exc).__name__}: {exc}"
+            return None
 
-    found = {s: attempt(s, read) for s, (_, read) in SOURCES.items()}
-    known = [r["ref_period"] for rows in found.values() for r in rows]
-    if month is None and not known:
-        sys.exit("aucune source lisible : " + " | ".join(f"{s}: {e}" for s, e in failed.items()))
-    month = month or max(known)
+    found = {s: attempt(s, read) or [] for s, (_, read) in SOURCES.items()}
+    month = month or max([due_month(_today())] + [r["ref_period"] for rows in found.values() for r in rows])
 
     def flash() -> list[dict]:
         html = flash_page(month)
@@ -278,15 +314,20 @@ def fetch(month: str | None = None) -> int:
                f"communiqué flash de {month} introuvable alors que l'API contient ce mois")
         return parse_flash_page(html, month) if html else []
 
-    found[EUROSTAT_FLASH] = attempt(EUROSTAT_FLASH, flash)
+    found[EUROSTAT_FLASH] = attempt(EUROSTAT_FLASH, flash) or []
+    due = f"{dm.rule_flash_ea(pd.Timestamp(month)):%Y-%m-%d}"
     covers = {EUROSTAT_FLASH: tuple(COUNTRIES)} | {s: countries for s, (countries, _) in SOURCES.items()}
-    out, absent = [], False
+    out, absent = [], []
     for source, countries in covers.items():
         for c in countries:
-            hit = next((r for r in found[source] if (r["country"], r["ref_period"]) == (c, month)), None)
+            what = source if source in failed else f"{source} {c}"
+            hit = attempt(what, lambda: pick(found[source], c, month))
             if hit is None:
-                absent = True
-                why = f"échec : {failed[source]}" if source in failed else "absent : mois non publié par la source"
+                absent.append(f"{source} {c}")
+                why = (f"échec : {failed[what]}" if what in failed
+                       else f"absent : communiqué introuvable, attendu vers le {due}"
+                       if source == EUROSTAT_FLASH and not found[source]
+                       else "absent : mois non publié par la source")
                 hit = _row(c, month, "", float("nan"), note=why)
             out.append(hit | {"source": source, "unit": UNIT})
     out.append(_row("de", month, "", float("nan"), note="non couvert : l'API GENESIS-Online exige un compte")
@@ -299,6 +340,8 @@ def fetch(month: str | None = None) -> int:
     print(f"lu à {_utc(pd.Timestamp.now(tz='UTC'))} → {OUT.name}")  # hors du fichier, qui reste identique
     for s, e in failed.items():
         print(f"ÉCHEC {s}: {e}")
+    if absent:
+        print(f"INCOMPLET {month} : {', '.join(absent)}")
     return 1 if failed else 3 if absent else 0
 
 
@@ -318,9 +361,13 @@ def compare() -> int:
         v["pipeline"] = _pipeline_value(c, month)
         missing = [s for s in v.index[v.isna()] if s != DESTATIS]
         absent |= bool(missing)
-        others = [s for s in v.index if s not in (EUROSTAT_FLASH, "pipeline")]
-        pairs = [(s, EUROSTAT_FLASH) for s in others] + [("pipeline", s) for s in others]
-        gaps = [f"{a} - {b} = {d:+.1f}" for a, b in pairs if abs(d := round(v[a] - v[b], 2)) > 0]
+        others = [s for s in v.index if s not in (EUROSTAT_FLASH, DESTATIS, "pipeline")]
+        pairs = ([(s, EUROSTAT_FLASH) for s in others] + [(s, EUROSTAT_API) for s in others if s != EUROSTAT_API]
+                 + [("pipeline", s) for s in others])
+        diffs = {f"{a} - {b}": round(v[a] - v[b], 2) for a, b in pairs}
+        gaps = [f"{pair} = {d:+.1f}" for pair, d in diffs.items() if abs(d) > 0]
+        if unknown := [pair for pair, d in diffs.items() if pd.isna(d)]:
+            gaps.append(f"non comparable : {', '.join(unknown)}")
         rows.append({"country": c, "mois": month,
                      "valeurs": ", ".join(f"{s} {x} ({stage[s]})" if s in stage else f"{s} {x}"
                                           for s, x in v.dropna().items()),
@@ -341,9 +388,11 @@ def compare() -> int:
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="python -m src.official_releases")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("fetch").add_argument("--month", type=_month, help="AAAA-MM ; par défaut le dernier mois connu")
+    sub.add_parser("fetch").add_argument("--month", type=_month, help="AAAA-MM ; par défaut le dernier mois connu ou attendu")
     sub.add_parser("compare")
     a = p.parse_args(argv)
+    if a.cmd == "fetch" and a.month and a.month < SINCE:
+        p.error(f"--month {a.month} refusé : les sources ne sont lues que depuis {SINCE}")
     try:
         return fetch(a.month) if a.cmd == "fetch" else compare()
     except FileNotFoundError as exc:
