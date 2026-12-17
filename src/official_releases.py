@@ -60,7 +60,7 @@ ISTAT_KEY = {"FREQ": "M", "REF_AREA": "IT", "DATA_TYPE": "87", "MEASURE": "7", "
 EUROSTAT_FLASH, EUROSTAT_API, DESTATIS = "Eurostat flash", "Eurostat API", "Destatis"
 UNIT = "% a/a"
 UNEXPECTED = "statut inattendu"
-FLASH_MAX_SECONDS = 600  # attente totale sur les pages du flash ; le quota se rétablit en 3 min environ
+FLASH_MAX_SECONDS = 600  # attente due au quota ou aux 5xx ; le quota se rétablit en 3 min environ
 
 
 # ---------------------------------------------------------------------------
@@ -208,8 +208,8 @@ def parse_ine(series: dict, data: dict) -> list[dict]:
         expect(re.fullmatch(r"M\d{2}", o["T3_Periodo"]) is not None, f"période inattendue : {o['T3_Periodo']}")
         month = _month(f"{o['Anyo']}-{o['T3_Periodo'][1:]}")
         stage = _stage(o["T3_TipoDato"], {"Definitivo": "final", "Provisional": "flash"})
-        expect(month != last or stage == "flash" or "avance" not in pub["Nombre"].lower(),
-               f"publication « {pub['Nombre']} » mais valeur {o['T3_TipoDato']!r}")
+        if month == last and stage != "flash" and "avance" in pub["Nombre"].lower():
+            stage = f"{UNEXPECTED} : {o['T3_TipoDato']!r} pour la publication « {pub['Nombre']} »"
         rows.append(_row("es", month, stage, _num(o["Valor"]), published if month == last else "",
                          "" if month == last else "heure non donnée pour un mois antérieur"))
     return rows

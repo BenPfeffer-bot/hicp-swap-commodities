@@ -161,13 +161,17 @@ def test_ine_provisional_is_flash():
     assert at(off.parse_ine(js("ine_series.json"), d))["stage"] == "flash"
 
 
-def test_ine_flash_publication_with_a_final_value_raises():
+def test_ine_flash_publication_with_a_final_value_is_refused_for_that_month_only():
     s, d = js("ine_series.json"), js("ine_data.json")
-    s["Publicacion"]["PubFechaAct"]["Nombre"] = "Índices de Precios de Consumo Armonizado. Avance. Noviembre 2026"
+    s["Publicacion"]["PubFechaAct"] |= {"Nombre": "Índices de Precios de Consumo Armonizado. Avance. Diciembre 2026",
+                                        "FK_Periodo": 12}
+    d["Data"].append(d["Data"][-1] | {"T3_Periodo": "M12", "Valor": 3.9})
+    rows = off.parse_ine(s, d)
+    assert off.pick(rows, "es", NOV)["value"] == 4.1
     with pytest.raises(ValueError, match="Avance"):
-        off.parse_ine(s, d)
+        off.pick(rows, "es", "2026-12")
     d["Data"][-1]["T3_TipoDato"] = "Provisional"
-    assert at(off.parse_ine(s, d))["stage"] == "flash"
+    assert off.pick(off.parse_ine(s, d), "es", "2026-12")["stage"] == "flash"
 
 
 @pytest.mark.parametrize("breakage, message", [
