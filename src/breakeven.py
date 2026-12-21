@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 import requests
 
+from src.panel import target_holidays
 from src.schema import BREAKEVEN, check_frame
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -459,8 +460,12 @@ def svensson(p: np.ndarray, m: np.ndarray) -> np.ndarray:
     return b0 + b1 * fa + b2 * (fa - np.exp(-a)) + b3 * (fb - np.exp(-b))
 
 
+_TARGET_DAY = pd.offsets.CustomBusinessDay(holidays=target_holidays())
+
+
 def _settle(d: pd.Timestamp) -> pd.Timestamp:
-    return d + pd.offsets.BDay(3 if d.date() < T2_SWITCH.date() else 2)
+    """Règlement T+2 (T+3 avant 2014-10-06) en jours ouvrés TARGET, le calendrier de src/panel.py."""
+    return d + (3 if d.date() < T2_SWITCH.date() else 2) * _TARGET_DAY
 
 
 def _schedule(settle: pd.Timestamp, maturity: pd.Timestamp) -> tuple[list[pd.Timestamp], pd.Timestamp]:
@@ -662,7 +667,7 @@ def _bond_lives(bl: pd.DataFrame) -> dict[str, tuple[pd.Timestamp, pd.Timestamp]
         cutoff = maturity - pd.DateOffset(days=MIN_SETTLED_DAYS)
         last = cutoff
         while _settle(last) > cutoff:
-            last -= pd.offsets.BDay()
+            last -= _TARGET_DAY
         life[row.isin] = (row.date, last)
     return life
 
@@ -968,7 +973,7 @@ def _ns_day_inputs(raw: dict[str, pd.DataFrame]) -> dict[pd.Timestamp, list[dict
         d, isin = r.date, r.isin
         if (d, isin) in bad or d not in bbk_dates:
             continue
-        if (pd.Timestamp(BONDS[isin]["maturity"]) - _settle(d)).days < 180:
+        if (pd.Timestamp(BONDS[isin]["maturity"]) - _settle(d)).days < MIN_SETTLED_DAYS:
             continue
         L = last_known_month(d)
         if L not in lns_cache:

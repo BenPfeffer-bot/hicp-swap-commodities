@@ -65,8 +65,9 @@ def test_coverage_since_target_start(be):
         assert g["be_zc"].notna().mean() > 0.95, T
 
 
-def test_interpolate_tenors_is_prefix_stable_across_a_quote_gap():
-    dates = pd.bdate_range("2024-01-08", periods=3, tz="Europe/Berlin")
+@pytest.mark.parametrize("tz", [None, "Europe/Berlin"], ids=["civil_dates", "berlin"])
+def test_interpolate_tenors_is_prefix_stable_across_a_quote_gap(tz):
+    dates = pd.bdate_range("2024-01-08", periods=3, tz=tz)
     bonds = [("DE0001030567", 2), ("DE0001030559", 6), ("DE0001030575", 22)]
     rows = [(d, isin, t) for d in dates for isin, t in bonds if d != dates[1] or t != 6]
     bl = pd.DataFrame(rows, columns=["date", "isin", "resid_y"])
@@ -75,6 +76,13 @@ def test_interpolate_tenors_is_prefix_stable_across_a_quote_gap():
     full = B.interpolate_tenors(bl, dates)
     pd.testing.assert_frame_equal(prefix, full[full["date"] <= dates[1]])
     assert full.loc[full["tenor"] == "5y", "flag_interp"].tolist() == [True, False, True]
+
+
+@pytest.mark.parametrize("trade, settle", [("2022-04-13", "2022-04-19"),   # Vendredi saint et lundi de Pâques TARGET
+                                           ("2014-10-02", "2014-10-07"),   # dernier T+3
+                                           ("2014-10-06", "2014-10-08")])  # premier T+2
+def test_settlement_uses_target_calendar(trade, settle):
+    assert B._settle(pd.Timestamp(trade)) == pd.Timestamp(settle)
 
 
 def test_hicp_known_month_has_no_lookahead():
