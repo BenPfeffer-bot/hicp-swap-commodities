@@ -460,7 +460,9 @@ def svensson(p: np.ndarray, m: np.ndarray) -> np.ndarray:
     return b0 + b1 * fa + b2 * (fa - np.exp(-a)) + b3 * (fb - np.exp(-b))
 
 
-_TARGET_DAY = pd.offsets.CustomBusinessDay(holidays=target_holidays())
+# jusqu'à l'échéance la plus lointaine, plus une année de marge de règlement
+_TARGET_DAY = pd.offsets.CustomBusinessDay(
+    holidays=target_holidays(y1=max(int(b["maturity"][:4]) for b in BONDS.values()) + 1))
 
 
 def _settle(d: pd.Timestamp) -> pd.Timestamp:
@@ -527,7 +529,7 @@ def _ref_index(d: pd.Timestamp, hicp: pd.Series) -> float:
     m0 = (d - pd.DateOffset(months=3)).to_period("M").to_timestamp()
     m1 = (d - pd.DateOffset(months=2)).to_period("M").to_timestamp()
     w = (d.day - 1) / d.days_in_month
-    return (1 - w) * hicp[m0] + w * hicp[m1]
+    return hicp[m0] if w == 0 else (1 - w) * hicp[m0] + w * hicp[m1]  # poids nul : m1 non lu
 
 
 def last_known_month(trade: pd.Timestamp) -> pd.Timestamp:
@@ -579,11 +581,15 @@ def adjust(b_raw: float, settle: pd.Timestamp, maturity: pd.Timestamp, trade: pd
     L = last_known_month(trade)
     pos_L = L + pd.DateOffset(months=3)
     delta = (pos_L - settle).days / 365.25
+    b_sa = b_raw - (_lns_ref(maturity, lns) - _lns_ref(settle, lns)) / tau * 100
+    # Un règlement TARGET peut tomber le mois suivant : si l'indice de référence réclame un mois > L,
+    # le lag est indisponible (NaN) plutôt que lu dans le futur ; b_sa n'en dépend pas.
+    if settle.day > 1 and (settle - pd.DateOffset(months=2)).to_period("M").to_timestamp() > L:
+        return b_sa, np.nan, delta
     known = np.log(hicp[L] / _ref_index(settle, hicp))
     rem = tau - delta
     b_lag = (tau * b_raw / 100 - known) / rem * 100
     b_lag_sa = b_lag - (_lns_ref(maturity, lns) - lns[L.month]) / rem * 100
-    b_sa = b_raw - (_lns_ref(maturity, lns) - _lns_ref(settle, lns)) / tau * 100
     return b_sa, b_lag_sa, delta
 
 
