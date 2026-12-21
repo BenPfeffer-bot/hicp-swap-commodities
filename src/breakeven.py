@@ -385,6 +385,7 @@ L1_TENORS = {10: "2015-01-02", 5: "2018-04-16"}  # tenor -> début de la cible
 OUT_START = "2012-03-22"                           # 1re cotation BBSSY
 SV_COLS = ["B0", "B1", "B2", "B3", "T1", "T2"]
 T2_SWITCH = pd.Timestamp("2014-10-06")             # Bunds : règlement T+3 avant, T+2 après (CSDR)
+MIN_SETTLED_DAYS = 180
 
 
 def _cache(name: str, refresh: bool, fetcher) -> pd.DataFrame:
@@ -459,7 +460,7 @@ def svensson(p: np.ndarray, m: np.ndarray) -> np.ndarray:
 
 
 def _settle(d: pd.Timestamp) -> pd.Timestamp:
-    return d + pd.offsets.BDay(3 if d < T2_SWITCH else 2)
+    return d + pd.offsets.BDay(3 if d.date() < T2_SWITCH.date() else 2)
 
 
 def _schedule(settle: pd.Timestamp, maturity: pd.Timestamp) -> tuple[list[pd.Timestamp], pd.Timestamp]:
@@ -635,7 +636,7 @@ def bond_level(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
             continue
         mat = pd.Timestamp(BONDS[isin]["maturity"])
         s = _settle(d)
-        if (mat - s).days < 180:  # < 6 mois : rendement réel instable, exclu
+        if (mat - s).days < MIN_SETTLED_DAYS:  # < 6 mois : rendement réel instable, exclu
             continue
         b_raw = spread_to_nominal(isin, s, r.KCP, bbk.loc[d].to_numpy(), d)
         b_ecb = spread_to_nominal(isin, s, r.KCP, ecb.loc[d].to_numpy(), d) if d in ecb.index else np.nan
@@ -650,13 +651,29 @@ def bond_level(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _bond_lives(bl: pd.DataFrame) -> dict[str, tuple[pd.Timestamp, pd.Timestamp]]:
+    """Inclusive trade dates from first retained quote through the bond_level settlement cutoff."""
+    life = {}
+    for row in bl.sort_values("date").drop_duplicates("isin").itertuples(index=False):
+        if row.isin in BONDS:
+            maturity = pd.Timestamp(BONDS[row.isin]["maturity"], tz=row.date.tz)
+        else:
+            maturity = row.date + pd.DateOffset(days=round(row.resid_y * 365.25))
+        cutoff = maturity - pd.DateOffset(days=MIN_SETTLED_DAYS)
+        last = cutoff
+        while _settle(last) > cutoff:
+            last -= pd.offsets.BDay()
+        life[row.isin] = (row.date, last)
+    return life
+
+
 def canonical_pair(d: pd.Timestamp, T: float, life: dict[str, tuple[pd.Timestamp, pd.Timestamp]]) -> tuple[str, str] | None:
-    """Paire encadrante attendue parmi les titres *en vie* (entre 1re et dernière cotation retenue).
+    """Paire encadrante attendue parmi les titres éligibles à la date d.
 
     Si un des deux titres de la paire n'est pas coté ce jour-là, on ne bascule pas sur une
     paire plus large (artefact observé le 2023-09-13 : +91 bp sur le 5y) : la valeur est NaN.
     """
-    alive = {i: (pd.Timestamp(BONDS[i]["maturity"]) - d).days / 365.25
+    alive = {i: (date.fromisoformat(BONDS[i]["maturity"]) - d.date()).days / 365.25
              for i, (first, last) in life.items() if first <= d <= last}
     lo = [i for i, r in alive.items() if r < T]
     hi = [i for i, r in alive.items() if r > T]
@@ -669,7 +686,7 @@ def interpolate_tenors(bl: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFram
     """Interpolation linéaire en durée résiduelle entre les 2 titres encadrants ; NaN sinon."""
     out = []
     by_date = {d: g.set_index("isin") for d, g in bl.groupby("date")}
-    life = {i: (g["date"].min(), g["date"].max()) for i, g in bl.groupby("isin")}
+    life = _bond_lives(bl)
     for d in dates:
         g = by_date.get(d)
         n = 0 if g is None else len(g)
@@ -677,7 +694,7 @@ def interpolate_tenors(bl: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFram
             rec = {"date": d, "tenor": f"{T}y", "issuer": "DE", "n_bonds": n, "flag_interp": False,
                    "bracket_gap_y": np.nan, "be_zc": np.nan, "be_zc_raw": np.nan, "be_zc_lag": np.nan,
                    "be_zc_ecb": np.nan, "isin_lo": None, "isin_hi": None}
-            pair = canonical_pair(d, T, life) if d >= pd.Timestamp(start) else None
+            pair = canonical_pair(d, T, life) if d.date() >= date.fromisoformat(start) else None
             if g is not None and pair and pair[0] in g.index and pair[1] in g.index:
                 a, b = g.loc[pair[0]].copy(), g.loc[pair[1]].copy()
                 a["isin"], b["isin"] = pair

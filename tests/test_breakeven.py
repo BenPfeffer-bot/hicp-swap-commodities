@@ -65,6 +65,18 @@ def test_coverage_since_target_start(be):
         assert g["be_zc"].notna().mean() > 0.95, T
 
 
+def test_interpolate_tenors_is_prefix_stable_across_a_quote_gap():
+    dates = pd.bdate_range("2024-01-08", periods=3, tz="Europe/Berlin")
+    bonds = [("DE0001030567", 2), ("DE0001030559", 6), ("DE0001030575", 22)]
+    rows = [(d, isin, t) for d in dates for isin, t in bonds if d != dates[1] or t != 6]
+    bl = pd.DataFrame(rows, columns=["date", "isin", "resid_y"])
+    bl[["b_sa", "b_raw", "b_lag", "b_ecb_sa"]] = 2.0
+    prefix = B.interpolate_tenors(bl[bl["date"] <= dates[1]], dates[:2])
+    full = B.interpolate_tenors(bl, dates)
+    pd.testing.assert_frame_equal(prefix, full[full["date"] <= dates[1]])
+    assert full.loc[full["tenor"] == "5y", "flag_interp"].tolist() == [True, False, True]
+
+
 def test_hicp_known_month_has_no_lookahead():
     """Le mois m n'est utilisé qu'à partir du 1er jour de m+2 (HICP final publié avant)."""
     for d in pd.bdate_range("2015-01-01", "2026-11-27", freq="7D"):

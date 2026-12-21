@@ -70,6 +70,26 @@ def test_cash_pillars_interpolate_flat_extrapolate_and_skip_missing_bonds():
     assert (row["lo"], row["hi"]) == (3.0, 20.0)
 
 
+def test_cash_pillars_are_prefix_stable_across_a_quote_gap():
+    dates = pd.date_range("2026-01-01", periods=3, tz="Europe/Berlin")
+    rows = [(d, isin, 2.0, t) for d in dates for isin, t in [("A", 1), ("B", 5), ("C", 10)]
+            if d != dates[1] or isin != "C"]
+    bl = pd.DataFrame(rows, columns=["date", "isin", "b_sa", "resid_y"])
+    prefix = Z.cash_pillars(bl.iloc[:5])
+    full = Z.cash_pillars(bl)
+    pd.testing.assert_frame_equal(prefix, full[full["date"] <= dates[1]])
+    assert full["date"].tolist() == [dates[0], dates[2]]
+
+
+def test_cash_pillars_require_a_bond_only_from_first_quote_through_180_days_at_settlement():
+    dates = pd.bdate_range("2025-10-13", periods=4, tz="Europe/Berlin")
+    rows = [(d, isin, 2.0, t) for d in dates for isin, t in [("DE0001030559", 4), ("DE0001030583", 7)]]
+    rows.append((dates[1], "DE0001030567", 1.5, 0.5))
+    bl = pd.DataFrame(rows, columns=["date", "isin", "b_sa", "resid_y"])
+    # Oct 15 settles Oct 17, exactly 180 days before maturity. Oct 16 settles Oct 20.
+    assert Z.cash_pillars(bl)["date"].tolist() == [dates[0], dates[1], dates[3]]
+
+
 def test_build_uses_base_month_and_last_known_fixing():
     months = pd.date_range("2000-01-01", "2026-12-01", freq="MS")
     fix = pd.Series(100 * np.exp(0.0015 * np.arange(len(months))), index=months)

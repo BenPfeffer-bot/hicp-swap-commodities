@@ -58,7 +58,7 @@ def cash_pillars(bl: pd.DataFrame) -> pd.DataFrame:
     """b_sa (% continu) interpolé aux piliers par date, plat hors de [lo, hi] (durées résiduelles extrêmes cotées) ;
     rien si un titre en vie manque ce jour-là."""
     bl = bl.dropna(subset=["b_sa"])
-    life = {i: (g["date"].min(), g["date"].max()) for i, g in bl.groupby("isin")}
+    life = B._bond_lives(bl)
     rows = []
     for d, g in bl.groupby("date"):
         alive = {i for i, (first, last) in life.items() if first <= d <= last}
