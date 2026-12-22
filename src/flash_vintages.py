@@ -12,7 +12,7 @@ Usage
     uv run python -m src.flash_vintages check   # écart flash − final (Eurostat prc_hicp_minr)
 
 Dates candidates : date de règle du calendrier data-macro (`rule_flash_ea`), puis ±1, ±2,
-±3 jours ouvrés TARGET ; pour chaque date, suffixes `-ap` puis `-bp/-cp/-dp` (si `-ap` est
+±3, +4 jours ouvrés TARGET ; pour chaque date, suffixes `-ap` puis `-bp/-cp/-dp` (si `-ap` est
 un autre communiqué du même jour, ex. PIB flash). Une date fausse renvoie HTTP 200 avec une autre page (« EU Login »,
 PIB…) : une page n'est acceptée que si son titre parle d'inflation de la zone euro et si
 son mois de référence (cité dans le texte, sinon déduit de la date de publication) est
@@ -57,7 +57,7 @@ URL = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/{slug}"
 HEADERS = {"User-Agent": "hicp-research/0.1"}
 TIMEOUT = 60
 MIN_INTERVAL = 1.0           # secondes entre deux requêtes réseau (jamais de parallélisme)
-BDAY_OFFSETS = [0, 1, -1, 2, -2, 3, -3]   # en jours ouvrés TARGET autour de la date de règle
+BDAY_OFFSETS = [0, 1, -1, 2, -2, 3, -3, 4]   # en jours ouvrés TARGET ; +4 : flash d'octobre 2027
 SUFFIXES = ["ap", "bp", "cp", "dp"]       # plusieurs communiqués le même jour (ex. PIB flash)
 STOP_AFTER_MISSES = 12       # mois consécutifs introuvables (en remontant le temps) → arrêt
 BACKOFF_START = 60.0         # s ; doublé à chaque attente sans Retry-After
@@ -69,7 +69,8 @@ MAX_GAP_PP = 0.3
 
 COLUMNS = ["ref_period", "release_date", "headline_yoy", "core_yoy", "energy_yoy",
            "source_url", "parse_status"]
-SERIES = {"headline_yoy": "hicp_ea_total", "core_yoy": "hicp_ea_core", "energy_yoy": "hicp_ea_energy"}
+SERIES = {"headline_yoy": "hicp_ea_final_headline", "core_yoy": "hicp_ea_final_core",
+          "energy_yoy": "hicp_ea_final_energy"}
 
 MONTHS = {m: i for i, m in enumerate(
     ["january", "february", "march", "april", "may", "june", "july", "august",
@@ -414,7 +415,7 @@ def targets() -> pd.DataFrame:
 
 
 def candidate_dates(rule_date: pd.Timestamp) -> list[pd.Timestamp]:
-    """Date de règle puis ±1, ±2, ±3 jours ouvrés TARGET."""
+    """Date de règle puis ±1, ±2, ±3, +4 jours ouvrés TARGET."""
     d0 = dm.BDAY.rollforward(pd.Timestamp(rule_date))
     return [d0 + k * dm.BDAY for k in BDAY_OFFSETS]
 
@@ -571,16 +572,16 @@ def write_coverage(df: pd.DataFrame, stop: str) -> None:
               "- `ok` : page au format récent, mois de référence lu dans le texte (« Flash estimate - <mois> »), "
               "valeurs = colonne suffixée « e » du tableau des composantes ; core = « All-items excluding energy, "
               "food, alcohol & tobacco ».",
-              "- Dates testées : date de règle data-macro puis ±1, ±2, ±3 jours ouvrés TARGET ; suffixes "
+              "- Dates testées : date de règle data-macro puis ±1, ±2, ±3, +4 jours ouvrés TARGET ; suffixes "
               "`-ap`, puis `-bp/-cp/-dp` quand `-ap` est un autre communiqué du même jour.", ""]
     COVERAGE_MD.write_text("\n".join(lines) + "\n")
 
 
 def final_values() -> pd.DataFrame:
-    """Valeurs finales actuelles (Eurostat prc_hicp_minr, cache data-macro)."""
+    """Valeurs finales publiées (Eurostat prc_hicp_minr, cache data-macro)."""
     parts = []
-    for col, key in SERIES.items():
-        parts.append(dm.load_raw(key).set_index("ref_period")["value"].rename(col))
+    for col, name in SERIES.items():
+        parts.append(dm.build_indicator(dm.IND_BY_NAME[name]).set_index("ref_period")["actual"].rename(col))
     return pd.concat(parts, axis=1)
 
 

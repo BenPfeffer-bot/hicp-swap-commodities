@@ -70,3 +70,11 @@ source_path = "data/golden/finanzagentur/archiv_referenzindex_bj2025.csv"
 path = "iice/golden/finanzagentur/archiv_referenzindex_bj2025.csv"
 sha256 = "105f9b312a72801b1074a830cba8b32e8b2146208ad736b00edd205fb8a2b157"
 copied_on = "2026-12-14"
+
+[iice_hicpxt_ea_calendar]
+repo = "BenPfeffer-bot/inflation-index-conventions-engine"
+commit = "9bdc0654681240bee1c4ed0440cb094845d4e8da"
+source_path = "data/calendars/publication/HICPXT_EA.csv"
+path = "iice/HICPXT_EA_calendar.csv"
+sha256 = "477758febec4e9eb16ac081c1ceb5a63df7cb5d0019489e6fcbb93786fb47885"
+copied_on = "2026-12-22"
