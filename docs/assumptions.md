@@ -69,7 +69,7 @@ Sorties dans `data/snapshots/`, même forme que l'étape 1 (`series_id, ref_peri
 - `hicpxt_zc_synth_forwards.csv` : `fwd_synth_hicpxt_1y1y`, `_2y3y`, `_5y5y` (%).
 - `hicpxt_zc_synth_carry.csv` : `carry1m_synth_hicpxt_{p}y` (bp).
 
-Ces trois fichiers ont une colonne de plus, `fixings_publication` : « date de publication inconnue » quand un fixing d'iice sans `published_on` entre dans la valeur, vide sinon. Elle concerne les `index_*` et `carry1m_*` jusqu'au 2026-02-27 (fenêtre de 10 ans). Les taux et forwards entre années entières ne lisent pas ces fixings ; vide n'y veut pas dire que tout est daté, car leur `b_sa` vient de la série Eurostat courante, sans dates de publication (voir le contrôle strict).
+Ces trois fichiers ont une colonne de plus, `fixings_publication` : « date de publication inconnue » quand un fixing d'iice sans `published_on` entre dans la valeur, vide sinon. Elle concerne les `carry1m_*` et les `index_*` jusqu'au 2026-02-27 (fenêtre de 10 ans). À 12, 24, 60 et 120 mois la saisonnalité s'annule et l'indice ne dépend que de I_B : l'étiquette s'y arrête au 2016-03-31 (B = décembre 2015). Les taux et forwards entre années entières ne lisent pas ces fixings ; vide n'y veut pas dire que tout est daté, car leur `b_sa` vient de la série Eurostat courante, sans dates de publication (voir le contrôle strict).
 
 Limites :
 - Le court terme est surtout extrapolé (mesuré le 2026-12-11 sur 3 205 dates, 2014-04 → 2026-12) : pilier 1y plat 92 % des jours, 2y 76 %, 5y 32 %, 10y jamais. Depuis le 2025-10-16 le titre le plus court est le 2030 (3,3 ans fin 2026) : 1y et 2y valent le point mort de ce titre et le 1y1y égale le 1y. Un forward n'est informatif que si ses deux piliers ont `extrap` = 0.
@@ -82,7 +82,7 @@ Limites :
 
 ### Contrôle strict : fixings à date de publication connue
 
-`python -m src.zc_curve strict` (n'écrit rien) refait la courbe avec les seuls fixings d'iice datés, dans la saisonnalité de la courbe et dans celle de `b_sa`, où ils remplacent la série Eurostat courante (révisée, sans dates). Tous ces fixings étaient parus avant le 1er du mois m+2 où la règle les utilise (un test le vérifie). La courbe stricte commence le 2017-03-01, quand douze variations sont connues ; sa fenêtre s'allonge ensuite jusqu'à 5 ans (`b_sa`) et 10 ans (courbe).
+`python -m src.zc_curve strict` (n'écrit rien) refait la courbe avec les seuls fixings d'iice datés, dans la saisonnalité de la courbe et dans celle de `b_sa`, où ils remplacent la série Eurostat courante (révisée, sans dates). Tous ces fixings étaient parus avant le 1er du mois m+2 où la règle les utilise (un test le vérifie). La courbe stricte commence le 2017-03-01, quand douze variations sont connues ; sa fenêtre s'allonge ensuite jusqu'à 5 ans (`b_sa`) et 10 ans (courbe). Ses `index_*` sont en rapport à I_B, sans niveau : la moyenne 2025 du rebasage n'y entre pas, et aucune valeur ne dépend d'un fixing publié après sa date (un test le vérifie).
 
 Écart strict − normal, mesuré le 2026-12-23 sur 2 482 dates (2017-03-01 → 2026-12-22), en bp :
 

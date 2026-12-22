@@ -125,27 +125,36 @@ def build(cp: pd.DataFrame, fix: pd.Series, iota_bp: dict[int, float] = IOTA_BP)
 def label_undated(long: pd.DataFrame, undated: pd.DatetimeIndex) -> pd.DataFrame:
     """Ajoute `fixings_publication` : UNDATED si un fixing d'un mois de `undated` entre dans la valeur, vide sinon.
 
-    Seuls les indices attendus et le carry lisent les fixings : dans les taux et forwards entre années entières,
-    la saisonnalité s'annule. La fenêtre va de L − 10 ans (base de la première variation) à L."""
-    def reads_undated(d: pd.Timestamp) -> bool:
-        L = B.last_known_month(d)
-        return bool(((undated >= L - pd.DateOffset(years=SEASONAL_YEARS)) & (undated <= L)).any())
-    hit = long["date"].isin([d for d in long["date"].unique() if reads_undated(d)])
-    return long.assign(fixings_publication=np.where(hit & long["series_id"].str.startswith(("index_", "carry1m_")), UNDATED, ""))
+    Le carry et les indices attendus lisent la fenêtre de saisonnalité, de L − 10 ans (base de la première variation)
+    à L. À un nombre entier d'années la saisonnalité s'annule : l'indice ne lit que I_B, les taux et forwards rien."""
+    last = {d: B.last_known_month(d) for d in long["date"].unique()}
+    window = {d: ((undated >= L - pd.DateOffset(years=SEASONAL_YEARS)) & (undated <= L)).any() for d, L in last.items()}
+    base = {d: L - pd.DateOffset(months=1) in undated for d, L in last.items()}
+    sid = long["series_id"]
+    hit = np.select([sid.isin([f"index_synth_hicpxt_{k}m" for k in INDEX_MONTHS if k % 12 == 0]),
+                     sid.str.startswith(("index_", "carry1m_"))],
+                    [long["date"].map(base), long["date"].map(window)], False)
+    return long.assign(fixings_publication=np.where(hit, UNDATED, ""))
+
+
+def index_ratios(long: pd.DataFrame, fix: pd.Series) -> pd.DataFrame:
+    """Indices attendus en rapport à I_B : sans niveau, donc sans la moyenne 2025 du rebasage, connue en 2026 seulement."""
+    i_base = long["date"].map({d: fix[B.last_known_month(d) - pd.DateOffset(months=1)] for d in long["date"].unique()})
+    return long.assign(value=long["value"].where(~long["series_id"].str.startswith("index_"), long["value"] / i_base))
 
 
 def strict_curve(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """Contrôle : la même courbe avec les seuls fixings datés, dans la saisonnalité de b_sa (à la place de la série
-    Eurostat courante, sans dates) comme dans celle de la courbe. Commence quand douze variations sont connues."""
+    Eurostat courante, sans dates) comme dans celle de la courbe. Commence quand douze variations sont connues ; indices en rapport à I_B."""
     fix = load_fixings(strict=True)
     L = raw["linkers"]["date"].map(B.last_known_month)
     linkers = raw["linkers"][(L >= fix.index[0] + pd.DateOffset(months=12)) & L.isin(fix.index)]
     hicpxt = pd.DataFrame({"month": fix.index, "hicpxt": fix.to_numpy()})
-    return build(cash_pillars(B.bond_level({**raw, "linkers": linkers, "hicpxt": hicpxt})), fix)
+    return index_ratios(build(cash_pillars(B.bond_level({**raw, "linkers": linkers, "hicpxt": hicpxt})), fix), fix)
 
 
 def strict_gap(normal: pd.DataFrame, strict: pd.DataFrame) -> pd.DataFrame:
-    """Écart strict − normal par série sur les dates communes, en bp (indices : bp du niveau)."""
+    """Écart strict − normal par série sur les dates communes, en bp (indices : écart relatif)."""
     j = strict.merge(normal, on=["date", "series_id"], suffixes=("", "_normal"))
     j = j[~j["series_id"].str.startswith("extrap_")]
     diff, sid = j["value"] - j["value_normal"], j["series_id"]
@@ -210,7 +219,8 @@ def cmd_strict() -> int:
         print(f"absent : {BOND_LEVEL.relative_to(B.ROOT)} — lancer `python -m src.breakeven build`", file=sys.stderr)
         return 1
     strict = strict_curve(B._load_raw())
-    t = strict_gap(build(cash_pillars(pd.read_parquet(BOND_LEVEL)), load_fixings()), strict)
+    fix = load_fixings()
+    t = strict_gap(index_ratios(build(cash_pillars(pd.read_parquet(BOND_LEVEL)), fix), fix), strict)
     print(f"strict − normal (bp), {strict['date'].min().date()} → {strict['date'].max().date()}\n")
     print(t.round(2).to_string())
     return 0

@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src import breakeven as B
 from src import zc_curve as Z
 
 # Saisonnalité connue : ln S(c) = 0,01·cos(2π(c−1)/12), somme nulle sur l'année.
@@ -200,9 +201,59 @@ def test_outputs_built_on_undated_fixings_carry_the_label_into_the_csv(tmp_path)
     out = pd.concat([pd.read_csv(p, keep_default_na=False) for p in paths])
     labelled = out[out["fixings_publication"] == "date de publication inconnue"]
     assert set(labelled["ref_period"]) == {"2026-02-27"}
-    # Taux et forwards entre années entières : la saisonnalité s'annule, aucun fixing n'y entre.
-    assert set(labelled["series_id"]) == {s for s in out["series_id"] if s.startswith(("index_", "carry1m_"))}
+    # Entre années entières la saisonnalité s'annule : ni taux, ni forwards, et des indices 12, 24, 60 et 120 mois
+    # il ne reste que I_B (novembre 2025, daté).
+    whole_years = {f"index_synth_hicpxt_{k}m" for k in (12, 24, 60, 120)}
+    assert set(labelled["series_id"]) == {s for s in out["series_id"] if s.startswith(("index_", "carry1m_"))} - whole_years
     assert set(out["fixings_publication"]) == {"", "date de publication inconnue"}
+
+
+def test_a_value_is_labelled_if_and_only_if_an_undated_fixing_moves_it(tmp_path):
+    (csv := tmp_path / "f.csv").write_text(FIXING_ROWS)
+    full = Z.load_fixings(csv)
+    undated = full.index.difference(Z.load_fixings(csv, strict=True).index)
+    # Base B : 2015-03 (non datée), 2015-12 (dernière non datée), 2016-01 (première datée), 2025-11, 2025-12.
+    cp = pd.DataFrame({"date": pd.to_datetime(["2015-06-15", "2016-03-15", "2016-04-15", "2026-02-27", "2026-03-02"]),
+                       1: 1.0, 2: 1.5, 5: 2.0, 10: 2.5, "lo": 0.5, "hi": 20.0})
+    long = Z.label_undated(Z.build(cp, full), undated)
+    moved = np.zeros(len(long), dtype=bool)
+    for m in undated:
+        bumped = full.copy()
+        bumped[m] *= 1.01
+        moved |= ~np.isclose(Z.build(cp, bumped)["value"], long["value"], rtol=1e-9, atol=1e-9)
+    wrong = long[moved != (long["fixings_publication"] == Z.UNDATED)]
+    assert wrong.empty, wrong[["date", "series_id", "fixings_publication"]].to_string()
+    assert moved.any() and not moved.all()
+
+
+def test_strict_curve_never_moves_with_a_fixing_published_later(tmp_path, monkeypatch):
+    dates = pd.to_datetime(["2017-03-15", "2025-11-12", "2026-01-14"])  # le dernier précède le final de décembre 2025
+    rows = [(d, i, item, 100.0 if item == "KCP" else B.isma_yield(i, B._settle(d), 100.0))
+            for d in dates for i, t in B.BONDS.items() if pd.Timestamp(t["maturity"]) > d + pd.DateOffset(years=1)
+            for item in ("KCP", "REN")]
+    sv = pd.DataFrame([[2.0, -1.0, 0.0, 0.0, 1.5, 5.0]] * len(dates), columns=B.SV_COLS).assign(date=dates)
+    raw = {"linkers": pd.DataFrame(rows, columns=["date", "isin", "item", "value"]), "bbk_sv": sv, "ecb_sv": sv}
+    load, csv = Z.load_fixings, tmp_path / "f.csv"
+    monkeypatch.setattr(Z, "load_fixings", lambda strict: load(csv, strict=strict))
+
+    def curve(text):
+        csv.write_text(text)
+        return Z.strict_curve(raw)
+    ref = curve(FIXING_ROWS)
+    assert set(ref["date"]) == set(dates)
+    moved = {}
+    for line in FIXING_ROWS.splitlines()[1:]:
+        cells = line.split(",")
+        if not cells[7]:
+            continue
+        past = ref["date"] < pd.Timestamp(cells[7][:10])
+        cells[3] = str(float(cells[3]) * 1.01)
+        if past.any():
+            got = curve(FIXING_ROWS.replace(line, ",".join(cells)))["value"]
+            hit = past & ~np.isclose(got, ref["value"], rtol=1e-9, atol=1e-9)
+            if hit.any():
+                moved[cells[1]] = sorted(ref.loc[hit, "series_id"].unique())
+    assert not moved, {m: len(s) for m, s in moved.items()}
 
 
 def test_build_leaves_out_dates_without_twelve_seasonal_months():
