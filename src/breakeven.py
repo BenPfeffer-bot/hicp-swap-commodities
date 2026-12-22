@@ -990,10 +990,13 @@ def _ns_day_inputs(raw: dict[str, pd.DataFrame]) -> dict[pd.Timestamp, list[dict
 
 def prefit_lambda(days: dict[pd.Timestamp, list[dict]], min_bonds: int = 4, every: int = 5) -> dict:
     """Pré-ajustement libre (β, λ) un jour sur `every` parmi les jours à ≥ min_bonds titres ;
-    λ retenu = médiane (fixe ensuite). Le sous-échantillonnage ne sert qu'à borner le temps de calcul."""
+    λ d'un jour = médiane des pré-ajustements faits jusqu'à ce jour inclus, NaN avant le premier.
+    Le sous-échantillonnage ne sert qu'à borner le temps de calcul."""
     from scipy.optimize import least_squares
     lams = []
     eligible = [d for d in sorted(days) if len(days[d]) >= min_bonds][::every]
+    if not eligible:
+        return {"lam": pd.Series(np.nan, index=sorted(days)), "n_days": 0, "p10": None, "p90": None, "share_at_bounds": None}
     for d in eligible:
         bonds = days[d]
         st = _stack(bonds)
@@ -1007,35 +1010,43 @@ def prefit_lambda(days: dict[pd.Timestamp, list[dict]], min_bonds: int = 4, ever
             if best is None or r.cost < best.cost:
                 best = r
         lams.append(best.x[3])
+    path = pd.Series(lams, index=eligible).expanding().median().reindex(sorted(days), method="ffill")
     lams = np.array(lams)
-    return {"lam": float(np.median(lams)), "n_days": len(lams), "p10": float(np.quantile(lams, 0.1)),
+    return {"lam": path, "n_days": len(lams), "p10": float(np.quantile(lams, 0.1)),
             "p90": float(np.quantile(lams, 0.9)), "share_at_bounds": float(np.mean(
                 (lams <= NS_LAM_BOUNDS[0] * 1.01) | (lams >= NS_LAM_BOUNDS[1] * 0.99)))}
 
 
-def prefit_lambda2(days: dict[pd.Timestamp, list[dict]], lam: float) -> float:
-    """λ2 Svensson fixe : minimise la SSE totale (grille) sur les jours à ≥ 5 titres, λ1 = λ NS."""
-    five = [b for b in days.values() if len(b) >= NS_SV_MIN_BONDS]
-    grid = [x for x in np.arange(1.0, 30.01, 1.0) if abs(x - lam) > 0.5]
-    sse = [sum(fit_ns_day(b, lam, l2)["sse_bp"] for b in five) for l2 in grid]
-    return float(grid[int(np.argmin(sse))])
+def prefit_lambda2(days: dict[pd.Timestamp, list[dict]], lam: pd.Series) -> pd.Series:
+    """λ2 Svensson de chaque jour : minimise la SSE (grille) cumulée sur les jours à ≥ 5 titres jusqu'à ce
+    jour inclus, chacun avec son λ1 ; NaN avant le premier."""
+    five = [d for d in sorted(days) if len(days[d]) >= NS_SV_MIN_BONDS]
+    if not five:
+        return pd.Series(np.nan, index=lam.index)
+    grid = np.arange(1.0, 30.01, 1.0)
+    sse = np.cumsum([[fit_ns_day(days[d], lam[d], l2)["sse_bp"] for l2 in grid] for d in five], axis=0)
+    sse[np.abs(grid - lam[five].to_numpy()[:, None]) <= 0.5] = np.inf  # λ2 ≈ λ1 : charges colinéaires
+    return pd.Series(grid[sse.argmin(axis=1)], index=five).reindex(lam.index, method="ffill")
 
 
-def ns_curves(days: dict[pd.Timestamp, list[dict]], lam: float, lam2: float | None,
+def ns_curves(days: dict[pd.Timestamp, list[dict]], lam: float | pd.Series, lam2: float | pd.Series | None,
               weights: str = "inv_dur") -> pd.DataFrame:
     """Une ligne par jour : modèle retenu, β, n, rmse. Svensson si n ≥ 5 et gain net en variance
-    résiduelle ajustée des degrés de liberté (SSE/(n−k) strictement plus faible)."""
+    résiduelle ajustée des degrés de liberté (SSE/(n−k) strictement plus faible).
+    `lam` et `lam2` : constantes, ou une valeur par jour ; pas d'ajustement les jours où λ est NaN."""
     rows = []
+    lams, lams2 = pd.Series(lam, index=sorted(days)), pd.Series(lam2, index=sorted(days), dtype=float)
     for d in sorted(days):
+        lam, lam2 = lams[d], lams2[d]
         bonds = days[d]
         n = len(bonds)
         rec = {"date": d, "n": n, "model": None, "beta": None, "lam": lam, "lam2": np.nan, "rmse_bp": np.nan,
                "m_min": min(b["resid_y"] for b in bonds), "m_max": max(b["resid_y"] for b in bonds),
                "lag_y": bonds[0]["lag_y"], "isins": ",".join(sorted(b["isin"] for b in bonds))}
-        if n >= NS_MIN_BONDS:
+        if n >= NS_MIN_BONDS and np.isfinite(lam):
             fit = fit_ns_day(bonds, lam, None, weights)
             model = "NS"
-            if lam2 is not None and n >= NS_SV_MIN_BONDS:
+            if np.isfinite(lam2) and n >= NS_SV_MIN_BONDS:
                 sv = fit_ns_day(bonds, lam, lam2, weights)
                 if sv["sse_bp"] / (n - 4) < fit["sse_bp"] / (n - 3):
                     fit, model = sv, "NSS"
@@ -1074,6 +1085,10 @@ def ns_breakeven(fits: pd.DataFrame, bbk: pd.DataFrame, ecb: pd.DataFrame, dates
     return pd.DataFrame(rows)
 
 
+def _num(x: float | None, spec: str, unit: str = "") -> str:
+    return "indisponible" if x is None else format(x, spec) + unit
+
+
 def build_ns(raw: dict[str, pd.DataFrame], dates: pd.DatetimeIndex, weights: str = "inv_dur",
              verbose: bool = True) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     days = _ns_day_inputs(raw)
@@ -1084,13 +1099,15 @@ def build_ns(raw: dict[str, pd.DataFrame], dates: pd.DatetimeIndex, weights: str
     bbk = raw["bbk_sv"].set_index("date")[SV_COLS]
     ecb = raw["ecb_sv"].set_index("date")[SV_COLS]
     ns = ns_breakeven(fits, bbk, ecb, dates)
-    meta = {**pre, "lam2": lam2, "weights": weights,
+    meta = {**pre, "weights": weights,
+            **{k: None if np.isnan(x.iloc[-1]) else float(x.iloc[-1]) for k, x in (("lam", lam), ("lam2", lam2))},
             "n_nss_days": int((fits["model"] == "NSS").sum()),
             "n_rejected_rmse": int((fits["rmse_bp"] > NS_RMSE_MAX_BP).sum())}
     if verbose:
-        print(f"NS : λ = {lam:.2f} a (médiane de {pre['n_days']} pré-ajustements libres, p10-p90 "
-              f"{pre['p10']:.2f}-{pre['p90']:.2f}) ; λ2 Svensson = {lam2:.1f} a ; jours NSS : {meta['n_nss_days']} ; "
-              f"jours rejetés (rmse > {NS_RMSE_MAX_BP:.0f} bp) : {meta['n_rejected_rmse']}")
+        print(f"NS : dernier λ = {_num(meta['lam'], '.2f', ' a')} (médiane de {pre['n_days']} pré-ajustements libres, "
+              f"p10 {_num(pre['p10'], '.2f')}, p90 {_num(pre['p90'], '.2f')}) ; "
+              f"dernier λ2 Svensson = {_num(meta['lam2'], '.1f', ' a')} ; "
+              f"jours NSS : {meta['n_nss_days']} ; jours rejetés (rmse > {NS_RMSE_MAX_BP:.0f} bp) : {meta['n_rejected_rmse']}")
     return ns, fits, meta
 
 
@@ -1181,13 +1198,14 @@ def cmd_diagnose_ns() -> int:
               "- Pondération : erreurs de prix relatives divisées par la duration (**inverse de la duration**), "
               "c'est-à-dire des erreurs de rendement à poids égaux. Les poids égaux en prix donneraient au 2046 "
               "(duration ≈ 20) un poids ~3× celui du 2030 et feraient porter le bruit du titre long sur le 10y.",
-              f"- λ **fixé** à {meta['lam']:.2f} an(s) : médiane d'un pré-ajustement libre (β, λ) sur les {meta['n_days']} "
-              f"jours à ≥ 4 titres (p10-p90 : {meta['p10']:.2f}-{meta['p90']:.2f} ; {meta['share_at_bounds']:.0%} aux bornes "
-              f"{NS_LAM_BOUNDS}). λ fixe supprime les sauts d'un jour à l'autre.",
-              f"- Svensson (λ2 = {meta['lam2']:.0f} a, fixé par grille) seulement les jours à ≥ 5 titres et si la variance "
-              f"résiduelle ajustée SSE/(n−k) baisse : {meta['n_nss_days']} jour(s).",
+              "- λ d'un jour = médiane des pré-ajustements libres (β, λ) faits **jusqu'à ce jour inclus**, un jour sur 5 "
+              f"parmi ceux à ≥ 4 titres ; NaN avant le premier. Dernière valeur : {_num(meta['lam'], '.2f', ' an(s)')}, sur "
+              f"{meta['n_days']} pré-ajustements (p10 : {_num(meta['p10'], '.2f')} ; p90 : {_num(meta['p90'], '.2f')} ; "
+              f"part aux bornes {NS_LAM_BOUNDS} : {_num(meta['share_at_bounds'], '.0%')}). La médiane cumulée bouge peu d'un jour à l'autre.",
+              f"- Svensson (λ2 par grille sur les seuls jours passés, dernière valeur : {_num(meta['lam2'], '.0f', ' a')}) seulement "
+              f"les jours à ≥ 5 titres et si la variance résiduelle ajustée SSE/(n−k) baisse : {meta['n_nss_days']} jour(s).",
               "- Départ déterministe tiré des seules cotations du jour (MCO des rendements continus), puis moindres "
-              "carrés non linéaires sur les prix : l'ajustement d'un jour ne dépend d'aucun autre jour.",
+              "carrés non linéaires sur les prix : l'ajustement d'un jour ne dépend des jours précédents que par λ et λ2.",
               "- `be_ns` = exp(z_BBK(τ) − r(τ)) − 1 (Fisher exact, %), `be_ns_ecb` avec la courbe BCE AAA. NaN si "
               f"< {NS_MIN_BONDS} titres, si `ns_rmse_bp` > {NS_RMSE_MAX_BP:.0f} bp, ou si τ sort de [maturité min, max] "
               "des titres cotés (pas d'extrapolation).", ""]
@@ -1250,7 +1268,7 @@ def cmd_diagnose_ns() -> int:
               "mélange deux horaires, et la corrélation des Δ journaliers avec ce contrôle est plafonnée par le décalage, "
               "pas par le bruit de la courbe réelle. Sur 2 jours ou en hebdo, le décalage disparaît largement.", ""]
     # variantes (pondération alternative, λ)
-    lines += ["", "## Variantes testées (même échantillon de dates, critère sur le jour, contrôle `be_ns_ecb`)", "",
+    lines += ["", "## Variantes testées (même échantillon de jours, critère sur le jour, contrôle `be_ns_ecb`)", "",
               "| Variante | 10y jour (tout / après 2023-04) | réf. be_zc | 10y hebdo | 5y jour (tout / après 2023-04) | réf. be_zc | "
               "σ Δ 10y (bp) | écart 10y (bp) |", "|---|---|---|---|---|---|---|---|"]
     raw = _load_raw()
@@ -1259,21 +1277,27 @@ def cmd_diagnose_ns() -> int:
     ecb = raw["ecb_sv"].set_index("date")[SV_COLS]
     dates = pd.DatetimeIndex(sorted(be["date"].unique()))
     base = be.drop(columns=NS_COLS)
-    lam = meta["lam"]
-    variants = [(f"retenue : 1/duration, λ = {lam:.2f}, NSS si gain", "inv_dur", lam, meta["lam2"]),
-                (f"poids égaux en prix, λ = {lam:.2f}, NSS si gain", "equal", lam, meta["lam2"]),
-                (f"1/duration, λ = {lam:.2f}, NS seul", "inv_dur", lam, None),
+    lam = prefit_lambda(days)["lam"]
+    lam2 = prefit_lambda2(days, lam)
+    variants = [("retenue : 1/duration, λ du passé, NSS si gain", "inv_dur", lam, lam2),
+                ("poids égaux en prix, λ du passé, NSS si gain", "equal", lam, lam2),
+                ("1/duration, λ du passé, NS seul", "inv_dur", lam, None),
                 ("1/duration, λ = 1, NS seul", "inv_dur", 1.0, None),
                 ("1/duration, λ = 5, NS seul", "inv_dur", 5.0, None)]
-    for name, w, lm, l2 in variants:
-        v = base.merge(ns_breakeven(ns_curves(days, lm, l2, w), bbk, ecb, dates), on=["date", "tenor"])
+    runs = [(name, base.merge(ns_breakeven(ns_curves(days, lm, l2, w), bbk, ecb, dates), on=["date", "tenor"]))
+            for name, w, lm, l2 in variants]
+    common = np.logical_and.reduce([v["be_ns"].notna() for _, v in runs])  # λ constant existe avant le premier λ calé
+    for name, v in runs:
+        v["be_ns"] = v["be_ns"].where(common)
         q10, q5 = ns_quality(v, 10, L1_TENORS[10]), ns_quality(v, 5, L1_TENORS[5])
         lines.append(f"| {name} | {q10['ns_vs_nsecb_all_d']:.3f} / {q10['ns_vs_nsecb_post2023_d']:.3f} | "
                      f"{q10['zc_vs_zcecb_all_d']:.3f} / {q10['zc_vs_zcecb_post2023_d']:.3f} | {q10['ns_vs_nsecb_all_w']:.3f} | "
                      f"{q5['ns_vs_nsecb_all_d']:.3f} / {q5['ns_vs_nsecb_post2023_d']:.3f} | "
                      f"{q5['zc_vs_zcecb_all_d']:.3f} / {q5['zc_vs_zcecb_post2023_d']:.3f} | {q10['sd_ns']:.2f} | {q10['gap_mean_bp']:+.1f} |")
-    lines += ["", "Aucune variante ne bat `be_zc` en journalier : toutes restent de 0,00 à 0,03 en dessous de la référence "
-              "(qui change un peu avec l'échantillon commun). La pondération et λ ne changent pas la conclusion.", ""]
+    lines += ["", f"Jours communs à toutes les variantes : {q10['days_common']} en 10y, {q5['days_common']} en 5y "
+              "(un jour sans `be_ns` dans une variante est retiré de toutes).", "",
+              "Aucune variante ne bat nettement `be_zc` en journalier : de 0,03 en dessous de la référence à 0,001 au-dessus. "
+              "La pondération et λ ne changent pas la conclusion.", ""]
     # sauts
     lines += ["", "## Sauts journaliers de `be_ns` > 25 bp", ""]
     for T, start in L1_TENORS.items():
