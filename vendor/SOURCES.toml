@@ -1,11 +1,11 @@
 # Instantanés recopiés d'autres repos (plan A8, forme 2). Un test vérifie chaque sha256.
 [iice_hicpxt_ea]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "1fb8c310034c7b462bfeb9e73e95719e3b80b66e"
+commit = "e477a8b968bb280d4f861aa275dfa272a80e1e4e"
 source_path = "data/fixings/HICPXT_EA.csv"
 path = "iice/HICPXT_EA.csv"
-sha256 = "d3f6bc03e007b6189e0dd6e552393368f9c7233e1379cd209d22ead00e1c2d7a"
-copied_on = "2026-12-11"
+sha256 = "6edc84af72b7451c374bacf622194a498dc70ab4c141f983dd1eaa2929c0c83b"
+copied_on = "2026-12-23"
 
 [iice_dbr_ei]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
@@ -73,8 +73,8 @@ copied_on = "2026-12-14"
 
 [iice_hicpxt_ea_calendar]
 repo = "BenPfeffer-bot/inflation-index-conventions-engine"
-commit = "9bdc0654681240bee1c4ed0440cb094845d4e8da"
+commit = "e477a8b968bb280d4f861aa275dfa272a80e1e4e"
 source_path = "data/calendars/publication/HICPXT_EA.csv"
 path = "iice/HICPXT_EA_calendar.csv"
 sha256 = "477758febec4e9eb16ac081c1ceb5a63df7cb5d0019489e6fcbb93786fb47885"
-copied_on = "2026-12-22"
+copied_on = "2026-12-23"

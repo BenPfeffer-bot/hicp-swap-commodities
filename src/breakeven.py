@@ -546,11 +546,15 @@ def seasonal_logs(hicp: pd.Series, last: pd.Timestamp, years: int = 5) -> pd.Ser
     """ln S(mois calendaire 1..12), estimé sur les `years` dernières années connues à `last`.
 
     Moyenne par mois calendaire des Δln m/m, centrée (somme nulle), cumulée puis centrée.
+    ValueError si un des douze mois calendaires n'a aucune variation dans la fenêtre.
     """
-    h = hicp[:last]
+    h = hicp[:last].asfreq("MS")  # mois absent = NaN : pas de variation sur deux mois comptée comme mensuelle
     dl = np.log(h).diff().dropna()
     dl = dl[dl.index > last - pd.DateOffset(years=years)]
     m = dl.groupby(dl.index.month).mean()
+    missing = sorted(set(range(1, 13)) - set(m.index))
+    if missing:
+        raise ValueError(f"saisonnalité à {last:%Y-%m} : aucune variation mensuelle pour les mois calendaires {missing}")
     m = m - m.mean()
     s = m.reindex(range(1, 13)).cumsum()
     return s - s.mean()
@@ -736,8 +740,8 @@ def write_snapshot(be: pd.DataFrame, out_dir: Path = SNAPSHOT_DIR, inputs: list[
 
 
 def write_observations(obs: pd.DataFrame, path: Path, key: str, inputs: list[Path], vintage_from: list[Path]) -> Path:
-    """obs (series_id, ref_period = date d'observation, value[, available_at UTC]) -> CSV d'observations + entrée `key`
-    du SOURCES.toml voisin. Sans colonne available_at : minuit Berlin du lendemain de ref_period.
+    """obs (series_id, ref_period = date d'observation, value[, available_at UTC][, fixings_publication]) -> CSV
+    d'observations + entrée `key` du SOURCES.toml voisin. Sans colonne available_at : minuit Berlin du lendemain de ref_period.
 
     sha256 sur `inputs` ; vintage = date du dernier fetch parmi `vintage_from`.
     """
@@ -755,7 +759,7 @@ def write_observations(obs: pd.DataFrame, path: Path, key: str, inputs: list[Pat
     built = datetime.now(timezone.utc)
     snap = pd.DataFrame({"series_id": obs["series_id"], "ref_period": ref.dt.date, "value": obs["value"],
                          "available_at": at, "source_key": key, "vintage": vintage,
-                         "sha256": h.hexdigest()}).sort_values(["series_id", "ref_period"])
+                         "sha256": h.hexdigest(), **obs.filter(["fixings_publication"])}).sort_values(["series_id", "ref_period"])
     out_dir = path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")

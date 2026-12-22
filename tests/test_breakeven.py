@@ -107,6 +107,23 @@ def test_target_settlement_in_next_month_never_reads_an_unpublished_fixing():
     assert np.isnan(b_lag) and np.isnan(again[1]) and again[0] == b_sa
 
 
+def test_seasonal_factors_need_the_twelve_calendar_months():
+    months = pd.date_range("2020-01-01", "2021-01-01", freq="MS")
+    hicp = pd.Series(100 * np.exp(0.002 * np.arange(13)), index=months)
+    assert B.seasonal_logs(hicp, months[-1]).notna().all()  # 12 variations : une par mois calendaire
+    with pytest.raises(ValueError, match=r"2020-12.*\[1\]"):
+        B.seasonal_logs(hicp, months[-2])
+    with pytest.raises(ValueError, match=r"\[6, 7\]"):  # juin absent : ni juin ni juillet n'ont de variation mensuelle
+        B.seasonal_logs(hicp.drop(pd.Timestamp("2020-06-01")), months[-1])
+
+
+def test_a_hole_is_not_read_as_a_one_month_change():
+    months = pd.date_range("2014-01-01", "2021-01-01", freq="MS")
+    hicp = pd.Series(100 * np.exp(0.002 * np.arange(len(months))), index=months)
+    lns = B.seasonal_logs(hicp.drop(pd.Timestamp("2018-06-01")), months[-1])
+    assert lns.abs().max() < 1e-12  # croissance constante : aucune saisonnalité
+
+
 def test_reference_index_on_the_first_of_the_month_does_not_read_the_next_month():
     hicp = pd.Series([100.0], index=pd.to_datetime(["2024-02-01"]))
     assert B._ref_index(pd.Timestamp("2024-05-01"), hicp) == 100.0

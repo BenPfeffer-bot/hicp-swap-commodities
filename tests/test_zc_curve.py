@@ -172,3 +172,56 @@ def test_iota_sensitivity_shifts_spot_pillars_one_for_one():
     for p in Z.PILLARS:
         assert t[f"zc_synth_hicpxt_{p}y"].to_numpy() == pytest.approx(base[f"zc_synth_hicpxt_{p}y"] + np.array(Z.IOTA_GRID_BP) / 100)
     assert (t["fwd_synth_hicpxt_5y5y"].diff().dropna() > 0).all()
+
+
+FIXING_ROWS = "index_id,ref_month,base,value,vintage,revision,publisher,published_on,source_key,retrieved_on\n" + "".join(
+    f"HICPXT_EA,{m:%Y-%m},{'2015' if m.year < 2026 else '2025'}=100,{100 + i / 10},final,0,EUROSTAT,"
+    f"{'' if m.year < 2016 else f'{m + pd.DateOffset(months=1):%Y-%m}-20T10:00:00Z'},x,2026-11-30\n"
+    for i, m in enumerate(pd.date_range("2005-01-01", "2026-10-01", freq="MS")))
+
+
+def test_strict_fixings_keep_only_dated_values_at_the_same_level(tmp_path):
+    (csv := tmp_path / "f.csv").write_text(FIXING_ROWS)
+    full, strict = Z.load_fixings(csv), Z.load_fixings(csv, strict=True)
+    assert full.index[0] == pd.Timestamp("2005-01-01")  # l'historique non daté reste dans la version normale
+    assert strict.index[0] == pd.Timestamp("2016-01-01")
+    pd.testing.assert_series_equal(strict, full["2016-01-01":], check_freq=False)
+
+
+def test_outputs_built_on_undated_fixings_carry_the_label_into_the_csv(tmp_path):
+    (csv := tmp_path / "f.csv").write_text(FIXING_ROWS)
+    full = Z.load_fixings(csv)
+    undated = full.index.difference(Z.load_fixings(csv, strict=True).index)
+    # Fenêtre de 10 ans à L : décembre 2015 y est encore le 2026-02-27 (L = 2025-12), plus le 2026-03-02 (L = 2026-01).
+    cp = pd.DataFrame({"date": pd.to_datetime(["2026-02-27", "2026-03-02"]), 1: 2.0, 2: 2.0, 5: 2.0, 10: 2.0,
+                       "lo": 0.5, "hi": 20.0})
+    (raw := tmp_path / "raw").write_bytes(b"raw")
+    paths = Z.write_snapshots(Z.label_undated(Z.build(cp, full), undated), tmp_path / "snap", [raw], [raw])
+    out = pd.concat([pd.read_csv(p, keep_default_na=False) for p in paths])
+    labelled = out[out["fixings_publication"] == "date de publication inconnue"]
+    assert set(labelled["ref_period"]) == {"2026-02-27"}
+    # Taux et forwards entre années entières : la saisonnalité s'annule, aucun fixing n'y entre.
+    assert set(labelled["series_id"]) == {s for s in out["series_id"] if s.startswith(("index_", "carry1m_"))}
+    assert set(out["fixings_publication"]) == {"", "date de publication inconnue"}
+
+
+def test_build_leaves_out_dates_without_twelve_seasonal_months():
+    fix = pd.Series(100.0, index=pd.date_range("2016-01-01", "2017-06-01", freq="MS"))
+    cp = pd.DataFrame({"date": pd.to_datetime(["2017-02-28", "2017-03-01"]), 1: 2.0, 2: 2.0, 5: 2.0, 10: 2.0,
+                       "lo": 0.5, "hi": 20.0})
+    assert set(Z.build(cp, fix)["date"]) == {pd.Timestamp("2017-03-01")}  # L = 2017-01 : première année complète
+
+
+def test_vendored_dated_fixings_were_out_when_the_m_plus_2_rule_uses_them():
+    f = pd.read_csv(Z.FIXINGS, dtype=str).dropna(subset=["published_on"])
+    known_from = (pd.PeriodIndex(f["ref_month"], freq="M") + 2).to_timestamp().tz_localize("Europe/Berlin")
+    assert len(f) >= 130 and (pd.to_datetime(f["published_on"], utc=True).to_numpy() < known_from.tz_convert("UTC").to_numpy()).all()
+    assert Z.load_fixings(strict=True).index[0] == pd.Timestamp("2016-01-01")
+
+
+def test_gap_table_reports_bp_per_maturity():
+    d = [pd.Timestamp("2020-01-02")] * 3
+    ids = ["zc_synth_hicpxt_1y", "carry1m_synth_hicpxt_1y", "index_synth_hicpxt_2m"]
+    normal = pd.DataFrame({"date": d, "series_id": ids, "value": [2.0, 5.0, 100.0]})
+    t = Z.strict_gap(normal, normal.assign(value=[2.01, 3.0, 100.1]))
+    assert t["moyen"].to_dict() == pytest.approx({ids[0]: 1.0, ids[1]: -2.0, ids[2]: 10.0})
