@@ -12,7 +12,7 @@ Usage
     uv run python -m src.flash_vintages check   # écart flash − final (Eurostat prc_hicp_minr)
 
 Dates candidates : date de règle du calendrier data-macro (`rule_flash_ea`), puis ±1, ±2,
-±3 jours ouvrés TARGET ; pour chaque date, suffixes `-ap` puis `-bp/-cp/-dp` (si `-ap` est
+±3, +4 jours ouvrés TARGET ; pour chaque date, suffixes `-ap` puis `-bp/-cp/-dp` (si `-ap` est
 un autre communiqué du même jour, ex. PIB flash). Une date fausse renvoie HTTP 200 avec une autre page (« EU Login »,
 PIB…) : une page n'est acceptée que si son titre parle d'inflation de la zone euro et si
 son mois de référence (cité dans le texte, sinon déduit de la date de publication) est
@@ -57,7 +57,7 @@ URL = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/{slug}"
 HEADERS = {"User-Agent": "hicp-research/0.1"}
 TIMEOUT = 60
 MIN_INTERVAL = 1.0           # secondes entre deux requêtes réseau (jamais de parallélisme)
-BDAY_OFFSETS = [0, 1, -1, 2, -2, 3, -3]   # en jours ouvrés TARGET autour de la date de règle
+BDAY_OFFSETS = [0, 1, -1, 2, -2, 3, -3, 4]   # en jours ouvrés TARGET ; +4 : flash d'octobre 2027
 SUFFIXES = ["ap", "bp", "cp", "dp"]       # plusieurs communiqués le même jour (ex. PIB flash)
 STOP_AFTER_MISSES = 12       # mois consécutifs introuvables (en remontant le temps) → arrêt
 BACKOFF_START = 60.0         # s ; doublé à chaque attente sans Retry-After
@@ -415,7 +415,7 @@ def targets() -> pd.DataFrame:
 
 
 def candidate_dates(rule_date: pd.Timestamp) -> list[pd.Timestamp]:
-    """Date de règle puis ±1, ±2, ±3 jours ouvrés TARGET."""
+    """Date de règle puis ±1, ±2, ±3, +4 jours ouvrés TARGET."""
     d0 = dm.BDAY.rollforward(pd.Timestamp(rule_date))
     return [d0 + k * dm.BDAY for k in BDAY_OFFSETS]
 
@@ -572,7 +572,7 @@ def write_coverage(df: pd.DataFrame, stop: str) -> None:
               "- `ok` : page au format récent, mois de référence lu dans le texte (« Flash estimate - <mois> »), "
               "valeurs = colonne suffixée « e » du tableau des composantes ; core = « All-items excluding energy, "
               "food, alcohol & tobacco ».",
-              "- Dates testées : date de règle data-macro puis ±1, ±2, ±3 jours ouvrés TARGET ; suffixes "
+              "- Dates testées : date de règle data-macro puis ±1, ±2, ±3, +4 jours ouvrés TARGET ; suffixes "
               "`-ap`, puis `-bp/-cp/-dp` quand `-ap` est un autre communiqué du même jour.", ""]
     COVERAGE_MD.write_text("\n".join(lines) + "\n")
 

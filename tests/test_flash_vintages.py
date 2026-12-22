@@ -326,7 +326,44 @@ def test_403_and_max_duration_stop(tmp_path, monkeypatch):
 def test_candidate_dates_business_days():
     c = fv.candidate_dates(pd.Timestamp("2025-09-30"))
     assert c[:3] == [pd.Timestamp("2025-09-30"), pd.Timestamp("2025-10-01"), pd.Timestamp("2025-09-29")]
-    assert all(d.weekday() < 5 for d in c) and len(set(c)) == 7
+    assert all(d.weekday() < 5 for d in c) and len(set(c)) == 8
+
+
+class OneFlash:
+    """Eurostat ne sert qu'une page flash, à la date `day` ; toute autre date renvoie « EU Login »."""
+    network = True
+
+    def __init__(self, day):
+        self.day = day
+
+    def get(self, d, suffix="ap"):
+        title = "Euro area annual inflation up to 2.1%" if d == self.day else "EU Login"
+        return f"<html><head><title>{title}</title></head></html>"
+
+
+def test_october_2027_flash_found_four_business_days_after_rule(monkeypatch):
+    monkeypatch.setattr(fv, "_cached", lambda s: (False, None))
+    ref, day = pd.Timestamp("2027-10-01"), pd.Timestamp("2027-11-04")
+    assert dm.rule_flash_ea(ref) == pd.Timestamp("2027-10-29")
+    r = fv.resolve_month(ref, dm.rule_flash_ea(ref), OneFlash(day))
+    assert r is not None and r["release_date"] == day
+
+
+def test_eurostat_calendar_flashes_found_at_their_date(monkeypatch):
+    """143 flashs du calendrier Eurostat (2016-01 → 2027-11) : seul octobre 2027 a besoin du quatrième jour."""
+    monkeypatch.setattr(fv, "_cached", lambda s: (False, None))
+    cal = pd.read_csv(fv.ROOT / "vendor" / "iice" / "HICPXT_EA_calendar.csv", comment="#",
+                      parse_dates=["ref_month", "release_date"])
+    dates = cal[cal["release"] == "flash"].set_index("ref_month")["release_date"]
+    assert len(dates) == 143
+
+    def found() -> dict:
+        res = {ref: fv.resolve_month(ref, dm.rule_flash_ea(ref), OneFlash(day)) for ref, day in dates.items()}
+        return {ref: r["release_date"] for ref, r in res.items() if r}
+
+    assert found() == dates.to_dict()
+    monkeypatch.setattr(fv, "BDAY_OFFSETS", [0, 1, -1, 2, -2, 3, -3])
+    assert found() == dates.drop(pd.Timestamp("2027-10-01")).to_dict()
 
 
 def test_suffixes_tried_when_other_release_same_day(tmp_path, monkeypatch):
