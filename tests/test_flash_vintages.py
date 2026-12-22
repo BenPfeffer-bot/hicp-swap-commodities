@@ -177,7 +177,9 @@ FINALS = [i for i in dm.INDICATORS if i.kind == "eurostat_final"]
 
 @pytest.fixture
 def fetch_hicp(tmp_path, monkeypatch):
-    """fetch(heure de Bruxelles, statut de novembre 2026) : remplit le cache HICP EA comme `data_macro fetch`."""
+    """fetch(heure, statut, ref) : remplit le cache HICP EA (mois `ref` à 2,2 et mois précédent) comme `data_macro fetch`.
+
+    Heure de Bruxelles sauf fuseau explicite ; sans statut, la réponse n'a pas de champ `status`."""
     monkeypatch.setattr(dm, "RAW_DIR", tmp_path)
     monkeypatch.setattr(dm, "RAW", [r for r in dm.RAW if r.key.startswith("hicp_ea_")])
     pd.DataFrame({"ref_period": pd.to_datetime(["2026-09-01", "2026-10-01"]),
@@ -188,16 +190,19 @@ def fetch_hicp(tmp_path, monkeypatch):
     class Resp:
         status_code = 200
 
-        def __init__(self, status):
-            self.status = status
+        def __init__(self, status, ref):
+            self.status = {"status": {"1": status}} if status else {}
+            self.months = {f"{ref - pd.DateOffset(months=1):%Y-%m}": 0, f"{ref:%Y-%m}": 1}
 
         def json(self):
-            return {"id": ["geo", "time"], "size": [1, 2], "value": {"0": 2.1, "1": 2.2}, "status": self.status,
-                    "dimension": {"time": {"category": {"index": {"2026-10": 0, "2026-11": 1}}}}}
+            return {"id": ["geo", "time"], "size": [1, 2], "value": {"0": 2.1, "1": 2.2}, **self.status,
+                    "dimension": {"time": {"category": {"index": self.months}}}}
 
-    def fetch(now, status=None, refresh=True):
-        monkeypatch.setattr(dm, "_now", lambda: pd.Timestamp(now, tz="Europe/Brussels"), raising=False)
-        monkeypatch.setattr(dm.requests, "get", lambda *a, **k: Resp({"1": status} if status else {}))
+    def fetch(now, status=None, refresh=True, ref=NOV):
+        now = pd.Timestamp(now)
+        now = now if now.tzinfo else now.tz_localize("Europe/Brussels")
+        monkeypatch.setattr(dm, "_now", lambda: now)
+        monkeypatch.setattr(dm.requests, "get", lambda *a, **k: Resp(status, ref))
         dm.fetch_all(refresh=refresh)
 
     return fetch
@@ -240,6 +245,65 @@ def test_final_not_before_release_with_cache_without_fetch_time(fetch_hicp):
         dm.build_indicator(FINALS[0])
     fetch_hicp("2026-12-18 12:00", refresh=False)
     assert NOV in dm.build_indicator(FINALS[0])["ref_period"].tolist()
+
+
+def write_alfred(ref, release_date=None):
+    """Cache ALFRED arrêté au mois avant `ref`, ou contenant `ref` si `release_date` est donnée."""
+    months = [ref - pd.DateOffset(months=2), ref - pd.DateOffset(months=1)] + [ref] * (release_date is not None)
+    starts = [dm.rule_final_ea(m) for m in months[:2]] + [pd.Timestamp(release_date)] * (release_date is not None)
+    pd.DataFrame({"ref_period": months, "realtime_start": starts, "realtime_end": pd.Timestamp("2262-04-11"),
+                  "value": 130.0}).to_parquet(dm.cache_path("alfred_hicp_ez19"))
+
+
+@pytest.mark.parametrize("ref, release", [
+    ("2026-10-01", "2026-11-18 10:00"),   # règle : 17/11
+    ("2026-12-01", "2027-01-19 10:00"),   # règle : 18/01
+    ("2027-04-01", "2027-05-20 09:00"),   # règle : 17/05 ; heure d'été
+])
+def test_final_not_before_release_uses_the_official_calendar(fetch_hicp, tmp_path, monkeypatch, ref, release):
+    """Ni statut ni date ALFRED : la date et l'heure officielles filtrent et sont écrites dans releases.parquet."""
+    ref, release = pd.Timestamp(ref), pd.Timestamp(release, tz="UTC")
+    write_alfred(ref)
+    monkeypatch.setattr(dm, "INDICATORS", FINALS)
+    monkeypatch.setattr(dm, "CALENDAR_PARQUET", tmp_path / "calendar.parquet")
+    monkeypatch.setattr(sp, "ROOT", tmp_path)
+    monkeypatch.setattr(sp, "RELEASES_PARQUET", tmp_path / "releases.parquet")
+    monkeypatch.setattr(sp, "FLASH_VINTAGES_PARQUET", tmp_path / "absent.parquet")
+
+    def written() -> pd.DataFrame:
+        dm.build_calendar().to_parquet(dm.CALENDAR_PARQUET)
+        sp.build()
+        rel = pd.read_parquet(sp.RELEASES_PARQUET)
+        return rel[rel["ref_period"] == ref]
+
+    fetch_hicp(release - pd.Timedelta(seconds=1), ref=ref)
+    assert written().empty
+    assert ref not in fv.final_values().index
+
+    fetch_hicp(release, ref=ref)
+    rel = written()
+    assert set(rel["indicator"]) == {i.name for i in FINALS}
+    assert (rel["release_date"] == release.tz_localize(None).normalize()).all()
+    assert (rel["date_source"] == "exact").all()
+    assert ref in fv.final_values().index
+
+
+def test_final_not_before_release_waits_when_the_date_is_unknown(fetch_hicp):
+    """Mois hors du calendrier officiel : il faut une date ALFRED, ou le mois suivant dans la série."""
+    ref = pd.Timestamp("2027-12-01")
+
+    def row():
+        df = dm.build_indicator(FINALS[0]).set_index("ref_period")
+        return tuple(df.loc[ref, ["release_date", "date_source"]]) if ref in df.index else None
+
+    write_alfred(ref)
+    fetch_hicp("2028-01-25 12:00", ref=ref)
+    assert row() is None
+    write_alfred(ref, "2028-01-19")
+    assert row() == (pd.Timestamp("2028-01-19"), "exact")
+    write_alfred(ref)
+    fetch_hicp("2028-02-02 12:00", "e", ref=pd.Timestamp("2028-01-01"))
+    assert row() == (dm.rule_final_ea(ref), "rule")
 
 
 # --- quota / backoff (réponses simulées, sans réseau) ----------------------------------

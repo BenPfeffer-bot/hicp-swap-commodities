@@ -44,6 +44,7 @@ RAW_DIR = ROOT / "data" / "raw" / "macro"
 REPORT_DIR = ROOT / "data" / "work" / "data-macro"
 CALENDAR_PARQUET = RAW_DIR / "calendar.parquet"
 CALENDAR_MD = REPORT_DIR / "calendar.md"
+EUROSTAT_CALENDAR = ROOT / "vendor" / "iice" / "HICPXT_EA_calendar.csv"  # dates et heures UTC, 2016-01 → 2027-11
 
 EUROSTAT_URL = "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/{ds}"
 FRED_OBS_URL = "https://api.stlouisfed.org/fred/series/observations"
@@ -265,7 +266,7 @@ def rule_bcs(ref: pd.Timestamp) -> pd.Timestamp:
 RULES_DOC = {
     "flash_ea": "dernier jour ouvré TARGET du mois de référence m ; décembre → 4e jour ouvré de janvier",
     "flash_national": "dernier jour ouvré TARGET de m ; décembre → 4e jour ouvré de janvier (DE, FR, IT), dernier jour ouvré de décembre (ES)",
-    "final_ea": "valeur ni estimée (« e ») ni téléchargée avant la publication (11 h, Bruxelles) ; date : exact (date de vintage ALFRED `CP0000EZ19M086NEST`) dès 2015-03 ; avant : 17 de m+1 (23 février pour janvier) reporté au jour ouvré suivant",
+    "final_ea": "valeur ni estimée (« e ») ni téléchargée avant la publication ; date : exact (calendrier Eurostat de 2016-01 à 2027-11, sinon date de vintage ALFRED `CP0000EZ19M086NEST`) ; à défaut : 17 de m+1 (23 février pour janvier) reporté au jour ouvré suivant, et valeur retenue seulement si le mois suivant est dans la série",
     "ppi": "3e jour ouvré TARGET de m+2",
     "bcs": "avant-dernier jour ouvré TARGET de m (publication BCS de la Commission) ; agrégat EA21 (EA20 arrêté à 2025-12 après l'entrée de la Bulgarie)",
 }
@@ -327,17 +328,27 @@ def ea_final_exact_dates() -> pd.DataFrame:
 
 
 EXACT_MAX_GAP_BDAYS = 3
-FINAL_TIME = pd.Timedelta(hours=11)  # heure de publication d'Eurostat, à Bruxelles
+FINAL_TIME = pd.Timedelta(hours=11)  # heure de publication d'Eurostat, à Bruxelles (ALFRED ne donne que la date)
 
 
 def ea_final_exact_dates_checked() -> pd.DataFrame:
     """Dates ALFRED retenues comme exactes si |écart vs règle| ≤ 3 jours ouvrés.
 
     Au-delà (vintage FRED manquante ou tardive, ex. 2026-01 et 2026-02 apparus le
-    2026-04-16), la date ALFRED n'est pas celle d'Eurostat : on garde la règle.
+    2026-04-16), la date ALFRED n'est pas celle d'Eurostat : on ne la retient pas.
     """
     rv = _rule_vs_exact()
     return rv[rv["gap_bdays"].abs() <= EXACT_MAX_GAP_BDAYS][["ref_period", "release_date"]]
+
+
+def ea_final_releases() -> pd.Series:
+    """ref_period → instant de publication UTC du final : calendrier Eurostat, sinon date ALFRED retenue."""
+    cal = pd.read_csv(EUROSTAT_CALENDAR, comment="#", parse_dates=["ref_month"], index_col="ref_month")
+    cal = cal[cal["release"] == "final"]
+    official = pd.to_datetime(cal["release_date"] + " " + cal["release_time"], utc=True)
+    alfred = ea_final_exact_dates_checked().set_index("ref_period")["release_date"]
+    alfred = (alfred + FINAL_TIME).dt.tz_localize("Europe/Brussels").dt.tz_convert("UTC")
+    return pd.concat([official, alfred[~alfred.index.isin(official.index)]])
 
 
 def alfred_mom_first_release(vint: pd.DataFrame) -> pd.DataFrame:
@@ -391,15 +402,17 @@ def build_indicator(ind: Indicator) -> pd.DataFrame:
         df["release_date"] = [rule(ref, ind) for ref in df["ref_period"]]
         df["date_source"] = "rule"
         if ind.kind == "eurostat_final":
-            exact = ea_final_exact_dates_checked().set_index("ref_period")["release_date"]
-            hit = df["ref_period"].isin(exact.index)
-            df.loc[hit, "release_date"] = df.loc[hit, "ref_period"].map(exact).values
-            df.loc[hit, "date_source"] = "exact"
             if "fetched_at" not in df:
                 raise RuntimeError(f"{cache_path(ind.raw)} sans fetched_at — relancer `python -m src.data_macro fetch`")
+            released = df["ref_period"].map(ea_final_releases())
+            known = released.notna()
+            df.loc[known, "release_date"] = released[known].dt.tz_convert("Europe/Brussels").dt.tz_localize(None).dt.normalize()
+            df.loc[known, "date_source"] = "exact"
+            # Date inconnue : le final est sorti si le mois suivant est dans la série (son flash paraît après).
+            next_in = (df["ref_period"] + pd.DateOffset(months=1)).isin(df["ref_period"])
             # L'heure du téléchargement, pas celle du calcul : un cache d'avant la publication contient le flash.
-            released = (df["release_date"] + FINAL_TIME).dt.tz_localize("Europe/Brussels")
-            df = df[~df["estimated"] & (released <= df["fetched_at"])].copy()
+            out = (released <= df["fetched_at"]).where(known, next_in)
+            df = df[~df["estimated"] & out].copy()
         df["vintage"] = "latest"
     elif ind.kind == "alfred_mom":
         df = alfred_mom_first_release(load_raw(ind.raw))
@@ -482,12 +495,12 @@ def write_calendar_report(cal: pd.DataFrame) -> None:
         f"{len(rv)} mois comparés ; écart (jours ouvrés, exact − règle) : "
         f"médiane {rv['gap_bdays'].median():.0f}, |écart| ≤ 1 : {(rv['gap_bdays'].abs() <= 1).mean():.0%}, "
         f"min {rv['gap_bdays'].min()}, max {rv['gap_bdays'].max()}. "
-        f"Dates ALFRED rejetées (|écart| > {EXACT_MAX_GAP_BDAYS} j ouvrés, vintage FRED manquante/tardive → règle) : "
+        f"Dates ALFRED rejetées (|écart| > {EXACT_MAX_GAP_BDAYS} j ouvrés, vintage FRED manquante/tardive) : "
         f"{(rv['gap_bdays'].abs() > EXACT_MAX_GAP_BDAYS).sum()} ({', '.join(rv.loc[rv['gap_bdays'].abs() > EXACT_MAX_GAP_BDAYS, 'ref_period'].dt.strftime('%Y-%m'))}).",
         "",
         "## Sources de dates exactes",
         "",
-        "- HICP EA final : date de 1re apparition du mois dans ALFRED `CP0000EZ19M086NEST` (FRED reprend la publication Eurostat ; écart possible de 0-1 jour avec Eurostat). Les composantes core/énergie sont publiées dans le même communiqué.",
+        "- HICP EA final : calendrier de publication d'Eurostat (`vendor/iice/HICPXT_EA_calendar.csv`), de 2016-01 à 2027-11 ; hors de ces mois, date de 1re apparition du mois dans ALFRED `CP0000EZ19M086NEST` (FRED reprend la publication Eurostat ; écart possible de 0-1 jour avec Eurostat). Les composantes core/énergie sont publiées dans le même communiqué.",
         "- US CPI : date de 1re apparition dans ALFRED (`CPIAUCSL`, `CPILFESL`) = date de publication BLS.",
         "- BCE : dates des communiqués « Monetary policy decisions » (site BCE, une page par année) ; inclut les décisions hors calendrier (ex. 2008-10-08).",
         "",
