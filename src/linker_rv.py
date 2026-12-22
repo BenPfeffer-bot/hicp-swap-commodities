@@ -52,6 +52,10 @@ def rv(bl: pd.DataFrame) -> pd.DataFrame:
     return p
 
 
+def signal(z: float) -> str:
+    return "bon marché" if z > Z_IN else "cher" if z < -Z_IN else ""
+
+
 def cmd_screen() -> int:
     if not BOND_LEVEL.exists():
         print(f"absent : {BOND_LEVEL} — lancer `python -m src.breakeven build`", file=sys.stderr)
@@ -59,7 +63,7 @@ def cmd_screen() -> int:
     p = rv(pd.read_parquet(BOND_LEVEL))
     d = p["date"].max()
     t = p[p["date"] == d].sort_values("z", ascending=False)
-    t = t.assign(signal=t["z"].map(lambda z: "bon marché" if z > Z_IN else "cher" if z < -Z_IN else ""))
+    t = t.assign(signal=t["z"].map(signal))
     k = t["basket"].iloc[0]
     since = p.loc[p["basket"] == k, "date"].min()  # entrées et sorties définitives : un panier ne revient pas
     print(f"Bund€i au {d.date()} : résidu = droite en maturité du jour − point mort du titre (bp) ; signal = titre cher "

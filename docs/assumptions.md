@@ -133,3 +133,22 @@ Code : `src/linker_rv.py`, commande `python -m src.linker_rv screen` après `bre
 - z : protocole `bund_rv` (`b62b1a2`), 60 dernières observations valides, celle du jour comprise ; écran |z| > 2. Le z repart à chaque changement de panier (émission, passage sous un an), sinon le saut de la droite passe dans tous les z.
 - |z| > 2 est un classement, pas un test à 5 % : le résidu est très persistant (autocorrélation d'ordre 1 médiane 0,986 sur les 19 segments titre × panier de plus de 60 observations), et |z| > 2 touche 13,7 % des 10 602 titre-jours où z est défini, contre 4,6 % sous une loi normale indépendante.
 - Données au 2026-12-14 : résidu défini sur 11 723 titre-jours depuis le 2015-03-10. Pas de backtest, de coûts ni de snapshot : un écran, pas une stratégie testée.
+
+## Fiche du matin
+
+Code : `src/daily_sheet.py`, commande `python -m src.daily_sheet --refresh`. Choix de module : `docs/adr/0004-daily-sheet-module.md`.
+
+- Date de référence : un instant avec fuseau, heure de Paris. Une date seule va jusqu'à la fin de ce jour.
+- Donnée du jour d connue : prix et courbe Bundesbank, à minuit le lendemain (mesuré le 2026-12-23 à 00 h 08 : prix de la veille déjà servis) ; €STR, à 8 h le jour TARGET suivant ; courbe BCE, vers 12 h le jour TARGET suivant ; fixing HICPxT, à `published_on`, ou le 1er de m+2 si cette date manque.
+- En retard : dernière donnée antérieure au dernier jour TARGET clos. L'€STR et la courbe BCE le sont chaque matin par construction ; la mention dit alors « délai normal ».
+- Fixings : premières publications de `vendor/iice`, dans `b_sa` et `be_ns` aussi. S'il manque le dernier mois réputé connu, les titres gardent une valeur, dont la mention dit que la saisonnalité est estimée sans lui ; les piliers sont vides.
+- Limites : les sources de prix ne gardent pas leurs versions, donc une cotation corrigée après coup entre dans une fiche passée ; le calendrier est la copie actuelle, pas celle de la date de référence.
+- Facteur du mois : 100·ln S du mois civil de la date de référence (`seasonal_logs`, 5 ans), et sa variation sur un mois. Effet sur un titre : `b_sa` − `b_raw`, en bp.
+
+Portage à un mois d'un Bund€i :
+- s = règlement de la négociation, h = s + 1 mois, reporté au jour TARGET suivant. P = prix clean réel pour 100 de nominal, AI = coupon couru réel, R(d) = Ref(d) / Ref(s), r = dernier €STR paru, act/360, constant jusqu'à h.
+- Portage en prix = (P + AI(h))·R(h) + coupons payés dans ]s, h], indexés et replacés à r jusqu'à h, − (P + AI(s))·(1 + r·(h − s)/360).
+- Prix à terme réel = [(P + AI(s))·(1 + r·(h − s)/360) − coupons] / R(h) − AI(h). Portage en bp = rendement réel ISMA à terme (règlement h) − rendement réel ISMA au comptant (règlement s). Positif : le titre rapporte plus qu'il ne coûte à financer.
+- R(h) lit les fixings M−3 et M−2 du mois de h, donc le mois M−1 du mois de s, publié vers le 17 de ce mois : en première moitié de mois le portage est vide, avec la raison. Rien n'est prévu à la place.
+- L'indexation est celle réalisée, saisonnalité comprise : un portage fort peut n'être que saisonnier.
+- L'€STR est une approximation du repo : un Bund€i recherché (« spécial ») se finance moins cher, et son portage est alors sous-estimé. Ni coûts de transaction, ni marge, ni roulement sur la courbe.
