@@ -61,6 +61,36 @@ def test_fit_uses_only_that_days_quotes():
     np.testing.assert_allclose(ref.loc[d1, "beta"], alone.loc[d1, "beta"], atol=1e-12)
 
 
+def test_ns_prefix_stable(monkeypatch):
+    """Ajouter des dates futures ne change aucune valeur passée : λ et λ2 ne lisent que le passé."""
+    dates = pd.bdate_range("2021-06-01", periods=20)
+    past = dates[:10]
+    days = {d: _synthetic_bonds(np.array([1.0, -1.5, 0.5, 2.0]), 2.0, d, lam2=12.0) for d in past}
+    days |= {d: _synthetic_bonds(np.array([1.0, -1.5, 3.0, -2.0]), 6.0, d, lam2=20.0) for d in dates[10:]}
+    sv = pd.DataFrame([[2.0, -1.0, 0.0, 0.0, 1.5, 5.0]] * len(dates), columns=B.SV_COLS)
+    raw = {k: sv.assign(date=dates) for k in ("bbk_sv", "ecb_sv")}
+
+    def build(idx):
+        monkeypatch.setattr(B, "_ns_day_inputs", lambda raw: {d: days[d] for d in idx})
+        ns, fits, _ = B.build_ns(raw, idx, verbose=False)
+        return ns[ns["date"].isin(past)], fits[fits["date"].isin(past)]
+
+    (ns0, fits0), (ns1, fits1) = build(past), build(dates)
+    assert ns0["be_ns"].notna().all() and (fits0["model"] == "NSS").any()  # λ2 est bien sollicité
+    pd.testing.assert_frame_equal(ns0, ns1, check_exact=True)
+    pd.testing.assert_frame_equal(fits0, fits1, check_exact=True)
+
+
+def test_nan_before_first_lambda():
+    """Avant le premier jour à 4 titres, λ n'existe pas : pas de courbe, donc pas de `be_ns`."""
+    d1, d2 = pd.Timestamp("2021-06-15"), pd.Timestamp("2021-06-16")
+    beta = np.array([1.0, -1.5, 0.5])
+    days = {d1: _synthetic_bonds(beta, LAM, d1)[-3:], d2: _synthetic_bonds(beta, LAM, d2)}
+    fits = B.ns_curves(days, B.prefit_lambda(days)["lam"], None).set_index("date")
+    assert pd.isna(fits.loc[d1, "model"]) and np.isnan(fits.loc[d1, "lam"])
+    assert fits.loc[d2, "model"] == "NS"
+
+
 def _fits_row(d, m_min, m_max, n=3, rmse=0.5):
     return pd.DataFrame([{"date": d, "n": n, "model": "NS", "beta": [1.0, -1.0, 0.5], "lam": LAM,
                           "lam2": np.nan, "rmse_bp": rmse, "m_min": m_min, "m_max": m_max, "lag_y": 0.005,
