@@ -3,6 +3,7 @@
 Formules et formes de données : `docs/assumptions.md`, section « Courbe ZC HICPxT synthétique ».
 Usage : python -m src.zc_curve build   (après `python -m src.breakeven build`)
         python -m src.zc_curve iota    (sensibilité du dernier jour à ι, sans rien écrire)
+        python -m src.zc_curve strict  (écart avec les seuls fixings à date de publication connue, sans rien écrire)
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ IOTA_GRID_BP = (-30, -20, -10, 0, 10, 20, 30)
 IOTA_SERIES = (*(f"zc_synth_hicpxt_{p}y" for p in PILLARS), "fwd_synth_hicpxt_1y1y", "fwd_synth_hicpxt_5y5y")
 INDEX_MONTHS = (*range(2, 25), 60, 120)  # B+1 = L est déjà publié : pas de valeur de modèle pour k = 1
 SEASONAL_YEARS = 10
+UNDATED = "date de publication inconnue"
 SNAPSHOTS = {"hicpxt_zc_synth_curve": "hicpxt_zc_synth_curve.csv",
              "hicpxt_zc_synth_forwards": "hicpxt_zc_synth_forwards.csv",
              "hicpxt_zc_synth_carry": "hicpxt_zc_synth_carry.csv"}
@@ -36,11 +38,12 @@ PREFIXES = {"hicpxt_zc_synth_curve": ("zc_", "index_", "extrap_"), "hicpxt_zc_sy
             "hicpxt_zc_synth_carry": ("carry1m_",)}
 
 
-def load_fixings(path: Path = FIXINGS) -> pd.Series:
+def load_fixings(path: Path = FIXINGS, strict: bool = False) -> pd.Series:
     """Fixings HICPxT publiés en premier (final, révision 0), indexés par 1er du mois, exprimés en base 2025=100.
 
     Base 2015=100 jusqu'à 2025-12, base 2025=100 ensuite ; la partie 2015 est remise en base 2025 par un
     facteur constant (100 / moyenne 2025), qui ne change ni les variations mensuelles ni les ratios.
+    `strict` : seulement les mois dont la date de publication (`published_on`) est connue.
     """
     f = pd.read_csv(path, dtype=str)
     f = f[(f["vintage"] == "final") & (f["revision"] == "0")]
@@ -51,7 +54,11 @@ def load_fixings(path: Path = FIXINGS) -> pd.Series:
             raise ValueError(f"{path.name} : plusieurs fixings révision 0 pour un même mois en base {b}")
     old, new = by_base["2015=100"], by_base["2025=100"]
     old = old[old.index < REBASE_MONTH]
-    return pd.concat([old * 100 / old["2025"].mean(), new[new.index >= REBASE_MONTH]])
+    out = pd.concat([old * 100 / old["2025"].mean(), new[new.index >= REBASE_MONTH]])
+    if strict:
+        dated = set(f.dropna(subset=["published_on"])[["base", "ref_month"]].itertuples(index=False, name=None))
+        out = out[[("2015=100" if m < REBASE_MONTH else "2025=100", f"{m:%Y-%m}") in dated for m in out.index]]
+    return out
 
 
 def cash_pillars(bl: pd.DataFrame) -> pd.DataFrame:
@@ -93,7 +100,8 @@ def curve_day(z: np.ndarray, lns: pd.Series, base_month: int, i_base: float, i_n
 
 
 def build(cp: pd.DataFrame, fix: pd.Series, iota_bp: dict[int, float] = IOTA_BP) -> pd.DataFrame:
-    """Table longue (date, series_id, value) depuis les piliers cash et les fixings ; saute les dates sans I_B ou I_L."""
+    """Table longue (date, series_id, value) depuis les piliers cash et les fixings ; saute les dates sans I_B, sans I_L
+    ou sans les douze mois calendaires de la saisonnalité."""
     iota = np.array([iota_bp[p] for p in PILLARS]) / 1e4
     lns_cache: dict[pd.Timestamp, pd.Series] = {}
     rows = []
@@ -103,12 +111,58 @@ def build(cp: pd.DataFrame, fix: pd.Series, iota_bp: dict[int, float] = IOTA_BP)
         if base not in fix.index or L not in fix.index:
             continue
         if L not in lns_cache:
-            lns_cache[L] = B.seasonal_logs(fix, L, years=SEASONAL_YEARS)
+            try:
+                lns_cache[L] = B.seasonal_logs(fix, L, years=SEASONAL_YEARS)
+            except ValueError:
+                continue
         z = np.log1p(np.expm1(cash / 100) + iota)
         for sid, v in curve_day(z, lns_cache[L], base.month, fix[base], fix[L]).items():
             rows.append((d, sid, v))
         rows += [(d, f"extrap_synth_hicpxt_{p}y", float(not lo <= p <= hi)) for p in PILLARS]
     return pd.DataFrame(rows, columns=["date", "series_id", "value"])
+
+
+def label_undated(long: pd.DataFrame, undated: pd.DatetimeIndex) -> pd.DataFrame:
+    """Ajoute `fixings_publication` : UNDATED si un fixing d'un mois de `undated` entre dans la valeur, vide sinon.
+
+    Le carry et les indices attendus lisent la fenêtre de saisonnalité, de L − 10 ans (base de la première variation)
+    à L. À un nombre entier d'années la saisonnalité s'annule : l'indice ne lit que I_B, les taux et forwards rien."""
+    last = {d: B.last_known_month(d) for d in long["date"].unique()}
+    window = {d: ((undated >= L - pd.DateOffset(years=SEASONAL_YEARS)) & (undated <= L)).any() for d, L in last.items()}
+    base = {d: L - pd.DateOffset(months=1) in undated for d, L in last.items()}
+    sid = long["series_id"]
+    hit = np.select([sid.isin([f"index_synth_hicpxt_{k}m" for k in INDEX_MONTHS if k % 12 == 0]),
+                     sid.str.startswith(("index_", "carry1m_"))],
+                    [long["date"].map(base), long["date"].map(window)], False)
+    return long.assign(fixings_publication=np.where(hit, UNDATED, ""))
+
+
+def index_ratios(long: pd.DataFrame, fix: pd.Series) -> pd.DataFrame:
+    """Indices attendus en rapport à I_B : sans niveau, donc sans la moyenne 2025 du rebasage, connue en 2026 seulement."""
+    i_base = long["date"].map({d: fix[B.last_known_month(d) - pd.DateOffset(months=1)] for d in long["date"].unique()})
+    return long.assign(value=long["value"].where(~long["series_id"].str.startswith("index_"), long["value"] / i_base))
+
+
+def strict_curve(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Contrôle : la même courbe avec les seuls fixings datés, dans la saisonnalité de b_sa (à la place de la série
+    Eurostat courante, sans dates) comme dans celle de la courbe. Commence quand douze variations sont connues ; indices en rapport à I_B."""
+    fix = load_fixings(strict=True)
+    L = raw["linkers"]["date"].map(B.last_known_month)
+    linkers = raw["linkers"][(L >= fix.index[0] + pd.DateOffset(months=12)) & L.isin(fix.index)]
+    hicpxt = pd.DataFrame({"month": fix.index, "hicpxt": fix.to_numpy()})
+    return index_ratios(build(cash_pillars(B.bond_level({**raw, "linkers": linkers, "hicpxt": hicpxt})), fix), fix)
+
+
+def strict_gap(normal: pd.DataFrame, strict: pd.DataFrame) -> pd.DataFrame:
+    """Écart strict − normal par série sur les dates communes, en bp (indices : écart relatif)."""
+    j = strict.merge(normal, on=["date", "series_id"], suffixes=("", "_normal"))
+    j = j[~j["series_id"].str.startswith("extrap_")]
+    diff, sid = j["value"] - j["value_normal"], j["series_id"]
+    bp = pd.Series(np.select([sid.str.startswith("carry1m_"), sid.str.startswith("index_")],
+                             [diff, 1e4 * diff / j["value_normal"]], 100 * diff), index=j.index)
+    a = bp.abs().groupby(sid, sort=False)
+    return pd.DataFrame({"jours": a.size(), "moyen": bp.groupby(sid, sort=False).mean(), "médiane |·|": a.median(),
+                         "p95 |·|": a.quantile(0.95), "max |·|": a.max()})
 
 
 def iota_sensitivity(cp: pd.DataFrame, fix: pd.Series) -> pd.DataFrame:
@@ -133,8 +187,10 @@ def cmd_build() -> int:
         print(f"absent : {BOND_LEVEL.relative_to(B.ROOT)} — lancer `python -m src.breakeven build`", file=sys.stderr)
         return 1
     cp = cash_pillars(pd.read_parquet(BOND_LEVEL))
-    long = build(cp, load_fixings())
-    print(f"dates sans fixing de base ou sans I_L dans {FIXINGS.relative_to(B.ROOT)} : {len(cp) - long['date'].nunique()}")
+    fix = load_fixings()
+    long = label_undated(build(cp, fix), fix.index.difference(load_fixings(strict=True).index))
+    print(f"dates sans I_B, sans I_L ou sans saisonnalité dans {FIXINGS.relative_to(B.ROOT)} : {len(cp) - long['date'].nunique()}")
+    print(f"dates avec « {UNDATED} » : {long.loc[long['fixings_publication'] == UNDATED, 'date'].nunique()}")
     for p in write_snapshots(long):
         print(f"écrit {p.relative_to(B.ROOT)}")
     last = long["date"].max()
@@ -158,9 +214,21 @@ def cmd_iota() -> int:
     return 0
 
 
+def cmd_strict() -> int:
+    if not BOND_LEVEL.exists():
+        print(f"absent : {BOND_LEVEL.relative_to(B.ROOT)} — lancer `python -m src.breakeven build`", file=sys.stderr)
+        return 1
+    strict = strict_curve(B._load_raw())
+    fix = load_fixings()
+    t = strict_gap(index_ratios(build(cash_pillars(pd.read_parquet(BOND_LEVEL)), fix), fix), strict)
+    print(f"strict − normal (bp), {strict['date'].min().date()} → {strict['date'].max().date()}\n")
+    print(t.round(2).to_string())
+    return 0
+
+
 if __name__ == "__main__":
-    cmds = {"build": cmd_build, "iota": cmd_iota}
+    cmds = {"build": cmd_build, "iota": cmd_iota, "strict": cmd_strict}
     if len(sys.argv) != 2 or sys.argv[1] not in cmds:
-        print("usage: python -m src.zc_curve build|iota", file=sys.stderr)
+        print("usage: python -m src.zc_curve build|iota|strict", file=sys.stderr)
         sys.exit(2)
     sys.exit(cmds[sys.argv[1]]())

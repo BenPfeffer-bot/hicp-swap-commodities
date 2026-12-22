@@ -52,9 +52,9 @@ Aucune cotation publique de swap HICPxT zéro-coupon : la courbe est **synthéti
 
 Entrées :
 - `data/work/breakeven/bond_level.parquet` (écrit par `breakeven build`) : par (date, isin), `resid_y` et `b_sa`, point mort cash continu (%) corrigé de la saisonnalité.
-- `vendor/iice/HICPXT_EA.csv` : copie des fixings d'inflation-index-conventions-engine (commit et sha256 dans `vendor/SOURCES.toml`, vérifiés par un test). Seules les lignes `vintage = final`, `revision = 0` servent, en base 2015=100 jusqu'à 2025-12 et en base 2025=100 ensuite : avant 2026, les lignes « révision 0 » de la base 2025 sont la série actuelle rebasée, révisions comprises (−56,6 bp en novembre 2018 contre −19,2 bp publiés). La partie 2015 est remise en base 2025 par un facteur constant (100 / moyenne 2025), sans effet sur les variations ni les ratios. Pas de dépendance au package iice.
+- `vendor/iice/HICPXT_EA.csv` : copie des fixings d'inflation-index-conventions-engine (commit et sha256 dans `vendor/SOURCES.toml`, vérifiés par un test). Seules les lignes `vintage = final`, `revision = 0` servent, en base 2015=100 jusqu'à 2025-12 et en base 2025=100 ensuite : avant 2026, les lignes « révision 0 » de la base 2025 sont la série actuelle rebasée, révisions comprises (−56,6 bp en novembre 2018 contre −19,2 bp publiés). La partie 2015 est remise en base 2025 par un facteur constant (100 / moyenne 2025), sans effet sur les variations ni les ratios. Pas de dépendance au package iice. `published_on` date la première publication de 2016-01 à 2026-10 ; avant 2016 elle est inconnue. Ces mois restent dans le calcul, et les valeurs qui en dépendent portent l'étiquette `fixings_publication` (voir Sorties).
 
-Notations, pour une date d'observation d : B = mois(d) − 3 (mois de base du swap) ; L = mois(d) − 2 = B + 1, dernier HICPxT connu (règle m+2) ; I_m le fixing du mois m ; ln S(c) le facteur saisonnier du mois calendaire c, moyenne centrée des Δln m/m sur les 10 ans connus à L (`breakeven.seasonal_logs(..., years=10)`).
+Notations, pour une date d'observation d : B = mois(d) − 3 (mois de base du swap) ; L = mois(d) − 2 = B + 1, dernier HICPxT connu (règle m+2) ; I_m le fixing du mois m ; ln S(c) le facteur saisonnier du mois calendaire c, moyenne centrée des Δln m/m sur les 10 ans connus à L (`breakeven.seasonal_logs(..., years=10)`). Les douze mois calendaires sont exigés : s'il en manque un, `seasonal_logs` lève une erreur et la courbe n'a pas de valeur ce jour-là. Un mois absent de la série ne produit aucune variation, ni pour lui ni pour le suivant.
 
 1. Piliers p ∈ {1, 2, 5, 10} ans. Point mort cash au pilier : interpolation linéaire de `b_sa` en durée résiduelle entre les titres cotés ce jour-là, valeur plate au-delà du titre le plus court ou le plus long (série `extrap_synth_hicpxt_{p}y` = 1). Pas de valeur si un titre en vie (même règle des 180 jours au règlement que pour la paire encadrante) manque ce jour-là, ou s'il reste moins de 2 titres.
 2. Taux continu corrigé : z_p = ln(1 + expm1(b_sa,p) + ι_p). ι_p (`IOTA_BP`) est l'écart swap − cash par pilier, constante documentée, 0 par défaut : aucune donnée n'est inventée.
@@ -69,6 +69,8 @@ Sorties dans `data/snapshots/`, même forme que l'étape 1 (`series_id, ref_peri
 - `hicpxt_zc_synth_forwards.csv` : `fwd_synth_hicpxt_1y1y`, `_2y3y`, `_5y5y` (%).
 - `hicpxt_zc_synth_carry.csv` : `carry1m_synth_hicpxt_{p}y` (bp).
 
+Ces trois fichiers ont une colonne de plus, `fixings_publication` : « date de publication inconnue » quand un fixing d'iice sans `published_on` entre dans la valeur, vide sinon. Elle concerne les `carry1m_*` et les `index_*` jusqu'au 2026-02-27 (fenêtre de 10 ans). À 12, 24, 60 et 120 mois la saisonnalité s'annule et l'indice ne dépend que de I_B : l'étiquette s'y arrête au 2016-03-31 (B = décembre 2015). Les taux et forwards entre années entières ne lisent pas ces fixings ; vide n'y veut pas dire que tout est daté, car leur `b_sa` vient de la série Eurostat courante, sans dates de publication (voir le contrôle strict).
+
 Limites :
 - Le court terme est surtout extrapolé (mesuré le 2026-12-11 sur 3 205 dates, 2014-04 → 2026-12) : pilier 1y plat 92 % des jours, 2y 76 %, 5y 32 %, 10y jamais. Depuis le 2025-10-16 le titre le plus court est le 2030 (3,3 ans fin 2026) : 1y et 2y valent le point mort de ce titre et le 1y1y égale le 1y. Un forward n'est informatif que si ses deux piliers ont `extrap` = 0.
 - t est compté depuis B, la durée résiduelle du titre depuis la date de négociation : écart de 2 à 3 mois sur la position du pilier.
@@ -77,6 +79,25 @@ Limites :
 - Avant 2016-01, la base 2015=100 est elle-même une série rebasée par Eurostat, pas les premières publications.
 - Le facteur de rebasage utilise la moyenne 2025, connue seulement en 2026 : il ne touche que le niveau des `index_*`, pas les taux, forwards ni carry. Au raccord, la variation de janvier 2026 vaut −58,5 bp contre −59,8 bp dans la série actuelle (arrondis du changement de base).
 - Prime de liquidité cash contre swap, convexité et indexation quotidienne des Bund€i ne sont pas modélisées au-delà de ι.
+
+### Contrôle strict : fixings à date de publication connue
+
+`python -m src.zc_curve strict` (n'écrit rien) refait la courbe avec les seuls fixings d'iice datés, dans la saisonnalité de la courbe et dans celle de `b_sa`, où ils remplacent la série Eurostat courante (révisée, sans dates). Tous ces fixings étaient parus avant le 1er du mois m+2 où la règle les utilise (un test le vérifie). La courbe stricte commence le 2017-03-01, quand douze variations sont connues ; sa fenêtre s'allonge ensuite jusqu'à 5 ans (`b_sa`) et 10 ans (courbe). Ses `index_*` sont en rapport à I_B, sans niveau : la moyenne 2025 du rebasage n'y entre pas, et aucune valeur ne dépend d'un fixing publié après sa date (un test le vérifie).
+
+Écart strict − normal, mesuré le 2026-12-23 sur 2 482 dates (2017-03-01 → 2026-12-22), en bp :
+
+| Série | moyenne | médiane abs. | 95e centile abs. | max abs. |
+|---|---|---|---|---|
+| ZC 1y | −4,14 | 1,46 | 13,63 | 19,20 |
+| ZC 2y | −3,94 | 1,42 | 13,47 | 14,43 |
+| ZC 5y | −2,80 | 0,85 | 10,99 | 12,38 |
+| ZC 10y | −1,41 | 0,39 | 5,71 | 6,85 |
+| carry 1y | −0,47 | 3,23 | 15,23 | 26,31 |
+| carry 2y | −0,20 | 1,63 | 7,60 | 13,07 |
+| carry 5y | −0,05 | 0,67 | 3,04 | 5,14 |
+| carry 10y | −0,03 | 0,33 | 1,52 | 2,56 |
+
+L'écart mêle deux effets : des fenêtres plus courtes, et des premières publications au lieu de la série révisée. Filtrer les seuls fixings de la courbe, sans toucher à `b_sa`, laisse les taux ZC inchangés aux piliers.
 
 ### Sensibilité à ι (plan C3)
 
