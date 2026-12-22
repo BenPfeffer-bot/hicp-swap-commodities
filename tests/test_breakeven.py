@@ -65,6 +65,53 @@ def test_coverage_since_target_start(be):
         assert g["be_zc"].notna().mean() > 0.95, T
 
 
+@pytest.mark.parametrize("tz", [None, "Europe/Berlin"], ids=["civil_dates", "berlin"])
+def test_interpolate_tenors_is_prefix_stable_across_a_quote_gap(tz):
+    dates = pd.bdate_range("2024-01-08", periods=3, tz=tz)
+    bonds = [("DE0001030567", 2), ("DE0001030559", 6), ("DE0001030575", 22)]
+    rows = [(d, isin, t) for d in dates for isin, t in bonds if d != dates[1] or t != 6]
+    bl = pd.DataFrame(rows, columns=["date", "isin", "resid_y"])
+    bl[["b_sa", "b_raw", "b_lag", "b_ecb_sa"]] = 2.0
+    prefix = B.interpolate_tenors(bl[bl["date"] <= dates[1]], dates[:2])
+    full = B.interpolate_tenors(bl, dates)
+    pd.testing.assert_frame_equal(prefix, full[full["date"] <= dates[1]])
+    assert full.loc[full["tenor"] == "5y", "flag_interp"].tolist() == [True, False, True]
+
+
+@pytest.mark.parametrize("trade, settle", [("2022-04-13", "2022-04-19"),   # Vendredi saint et lundi de Pâques TARGET
+                                           ("2014-10-02", "2014-10-07"),   # dernier T+3
+                                           ("2014-10-06", "2014-10-08")])  # premier T+2
+def test_settlement_uses_target_calendar(trade, settle):
+    assert B._settle(pd.Timestamp(trade)) == pd.Timestamp(settle)
+
+
+def test_settlement_calendar_covers_the_longest_bond():
+    assert B._settle(pd.Timestamp("2035-12-28")) == pd.Timestamp("2036-01-02")
+    last = max(pd.Timestamp(b["maturity"]) for b in B.BONDS.values())
+    assert B._settle(pd.Timestamp(last.year, 12, 28)) == pd.Timestamp(last.year + 1, 1, 2)
+
+
+def test_target_settlement_in_next_month_never_reads_an_unpublished_fixing():
+    """2024-03-27 règle le 2024-04-02 (Pâques TARGET) : l'indice de référence réclamerait février, inconnu à L = janvier."""
+    months = pd.date_range("2014-01-01", "2024-06-01", freq="MS")
+    full = pd.Series(100 * np.exp(0.002 * np.arange(len(months)) + 0.01 * np.sin(np.arange(len(months)) * 2.1)), index=months)
+    d, mat = pd.Timestamp("2024-03-27"), pd.Timestamp("2033-04-15")
+    L = B.last_known_month(d)
+    assert B._settle(d) == pd.Timestamp("2024-04-02") and L == pd.Timestamp("2024-01-01")
+    known = full[full.index <= L]
+    lns = B.seasonal_logs(known, L)
+    b_sa, b_lag, _ = B.adjust(1.8, B._settle(d), mat, d, known, lns)  # KeyError 2024-02-01 avant le correctif
+    bumped = full.copy()
+    bumped[pd.Timestamp("2024-02-01")] *= 1.01
+    again = B.adjust(1.8, B._settle(d), mat, d, bumped, lns)
+    assert np.isnan(b_lag) and np.isnan(again[1]) and again[0] == b_sa
+
+
+def test_reference_index_on_the_first_of_the_month_does_not_read_the_next_month():
+    hicp = pd.Series([100.0], index=pd.to_datetime(["2024-02-01"]))
+    assert B._ref_index(pd.Timestamp("2024-05-01"), hicp) == 100.0
+
+
 def test_hicp_known_month_has_no_lookahead():
     """Le mois m n'est utilisé qu'à partir du 1er jour de m+2 (HICP final publié avant)."""
     for d in pd.bdate_range("2015-01-01", "2026-11-27", freq="7D"):

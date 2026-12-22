@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 import requests
 
+from src.panel import target_holidays
 from src.schema import BREAKEVEN, check_frame
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -385,6 +386,7 @@ L1_TENORS = {10: "2015-01-02", 5: "2018-04-16"}  # tenor -> début de la cible
 OUT_START = "2012-03-22"                           # 1re cotation BBSSY
 SV_COLS = ["B0", "B1", "B2", "B3", "T1", "T2"]
 T2_SWITCH = pd.Timestamp("2014-10-06")             # Bunds : règlement T+3 avant, T+2 après (CSDR)
+MIN_SETTLED_DAYS = 180
 
 
 def _cache(name: str, refresh: bool, fetcher) -> pd.DataFrame:
@@ -458,8 +460,14 @@ def svensson(p: np.ndarray, m: np.ndarray) -> np.ndarray:
     return b0 + b1 * fa + b2 * (fa - np.exp(-a)) + b3 * (fb - np.exp(-b))
 
 
+# jusqu'à l'échéance la plus lointaine, plus une année de marge de règlement
+_TARGET_DAY = pd.offsets.CustomBusinessDay(
+    holidays=target_holidays(y1=max(int(b["maturity"][:4]) for b in BONDS.values()) + 1))
+
+
 def _settle(d: pd.Timestamp) -> pd.Timestamp:
-    return d + pd.offsets.BDay(3 if d < T2_SWITCH else 2)
+    """Règlement T+2 (T+3 avant 2014-10-06) en jours ouvrés TARGET, le calendrier de src/panel.py."""
+    return d + (3 if d.date() < T2_SWITCH.date() else 2) * _TARGET_DAY
 
 
 def _schedule(settle: pd.Timestamp, maturity: pd.Timestamp) -> tuple[list[pd.Timestamp], pd.Timestamp]:
@@ -521,7 +529,7 @@ def _ref_index(d: pd.Timestamp, hicp: pd.Series) -> float:
     m0 = (d - pd.DateOffset(months=3)).to_period("M").to_timestamp()
     m1 = (d - pd.DateOffset(months=2)).to_period("M").to_timestamp()
     w = (d.day - 1) / d.days_in_month
-    return (1 - w) * hicp[m0] + w * hicp[m1]
+    return hicp[m0] if w == 0 else (1 - w) * hicp[m0] + w * hicp[m1]  # poids nul : m1 non lu
 
 
 def last_known_month(trade: pd.Timestamp) -> pd.Timestamp:
@@ -573,11 +581,15 @@ def adjust(b_raw: float, settle: pd.Timestamp, maturity: pd.Timestamp, trade: pd
     L = last_known_month(trade)
     pos_L = L + pd.DateOffset(months=3)
     delta = (pos_L - settle).days / 365.25
+    b_sa = b_raw - (_lns_ref(maturity, lns) - _lns_ref(settle, lns)) / tau * 100
+    # Un règlement TARGET peut tomber le mois suivant : si l'indice de référence réclame un mois > L,
+    # le lag est indisponible (NaN) plutôt que lu dans le futur ; b_sa n'en dépend pas.
+    if settle.day > 1 and (settle - pd.DateOffset(months=2)).to_period("M").to_timestamp() > L:
+        return b_sa, np.nan, delta
     known = np.log(hicp[L] / _ref_index(settle, hicp))
     rem = tau - delta
     b_lag = (tau * b_raw / 100 - known) / rem * 100
     b_lag_sa = b_lag - (_lns_ref(maturity, lns) - lns[L.month]) / rem * 100
-    b_sa = b_raw - (_lns_ref(maturity, lns) - _lns_ref(settle, lns)) / tau * 100
     return b_sa, b_lag_sa, delta
 
 
@@ -635,7 +647,7 @@ def bond_level(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
             continue
         mat = pd.Timestamp(BONDS[isin]["maturity"])
         s = _settle(d)
-        if (mat - s).days < 180:  # < 6 mois : rendement réel instable, exclu
+        if (mat - s).days < MIN_SETTLED_DAYS:  # < 6 mois : rendement réel instable, exclu
             continue
         b_raw = spread_to_nominal(isin, s, r.KCP, bbk.loc[d].to_numpy(), d)
         b_ecb = spread_to_nominal(isin, s, r.KCP, ecb.loc[d].to_numpy(), d) if d in ecb.index else np.nan
@@ -650,13 +662,29 @@ def bond_level(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _bond_lives(bl: pd.DataFrame) -> dict[str, tuple[pd.Timestamp, pd.Timestamp]]:
+    """Inclusive trade dates from first retained quote through the bond_level settlement cutoff."""
+    life = {}
+    for row in bl.sort_values("date").drop_duplicates("isin").itertuples(index=False):
+        if row.isin in BONDS:
+            maturity = pd.Timestamp(BONDS[row.isin]["maturity"], tz=row.date.tz)
+        else:
+            maturity = row.date + pd.DateOffset(days=round(row.resid_y * 365.25))
+        cutoff = maturity - pd.DateOffset(days=MIN_SETTLED_DAYS)
+        last = cutoff
+        while _settle(last) > cutoff:
+            last -= _TARGET_DAY
+        life[row.isin] = (row.date, last)
+    return life
+
+
 def canonical_pair(d: pd.Timestamp, T: float, life: dict[str, tuple[pd.Timestamp, pd.Timestamp]]) -> tuple[str, str] | None:
-    """Paire encadrante attendue parmi les titres *en vie* (entre 1re et dernière cotation retenue).
+    """Paire encadrante attendue parmi les titres éligibles à la date d.
 
     Si un des deux titres de la paire n'est pas coté ce jour-là, on ne bascule pas sur une
     paire plus large (artefact observé le 2023-09-13 : +91 bp sur le 5y) : la valeur est NaN.
     """
-    alive = {i: (pd.Timestamp(BONDS[i]["maturity"]) - d).days / 365.25
+    alive = {i: (date.fromisoformat(BONDS[i]["maturity"]) - d.date()).days / 365.25
              for i, (first, last) in life.items() if first <= d <= last}
     lo = [i for i, r in alive.items() if r < T]
     hi = [i for i, r in alive.items() if r > T]
@@ -669,7 +697,7 @@ def interpolate_tenors(bl: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFram
     """Interpolation linéaire en durée résiduelle entre les 2 titres encadrants ; NaN sinon."""
     out = []
     by_date = {d: g.set_index("isin") for d, g in bl.groupby("date")}
-    life = {i: (g["date"].min(), g["date"].max()) for i, g in bl.groupby("isin")}
+    life = _bond_lives(bl)
     for d in dates:
         g = by_date.get(d)
         n = 0 if g is None else len(g)
@@ -677,7 +705,7 @@ def interpolate_tenors(bl: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFram
             rec = {"date": d, "tenor": f"{T}y", "issuer": "DE", "n_bonds": n, "flag_interp": False,
                    "bracket_gap_y": np.nan, "be_zc": np.nan, "be_zc_raw": np.nan, "be_zc_lag": np.nan,
                    "be_zc_ecb": np.nan, "isin_lo": None, "isin_hi": None}
-            pair = canonical_pair(d, T, life) if d >= pd.Timestamp(start) else None
+            pair = canonical_pair(d, T, life) if d.date() >= date.fromisoformat(start) else None
             if g is not None and pair and pair[0] in g.index and pair[1] in g.index:
                 a, b = g.loc[pair[0]].copy(), g.loc[pair[1]].copy()
                 a["isin"], b["isin"] = pair
@@ -951,7 +979,7 @@ def _ns_day_inputs(raw: dict[str, pd.DataFrame]) -> dict[pd.Timestamp, list[dict
         d, isin = r.date, r.isin
         if (d, isin) in bad or d not in bbk_dates:
             continue
-        if (pd.Timestamp(BONDS[isin]["maturity"]) - _settle(d)).days < 180:
+        if (pd.Timestamp(BONDS[isin]["maturity"]) - _settle(d)).days < MIN_SETTLED_DAYS:
             continue
         L = last_known_month(d)
         if L not in lns_cache:
