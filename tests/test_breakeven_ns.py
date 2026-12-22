@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -89,6 +91,33 @@ def test_nan_before_first_lambda():
     fits = B.ns_curves(days, B.prefit_lambda(days)["lam"], None).set_index("date")
     assert pd.isna(fits.loc[d1, "model"]) and np.isnan(fits.loc[d1, "lam"])
     assert fits.loc[d2, "model"] == "NS"
+
+
+def test_no_lambda_yet_then_extended(monkeypatch):
+    """Historique arrêté avant le premier jour à 4 titres : aucun λ, `be_ns` NaN, meta en JSON strict.
+    Le prolonger, à 4 puis à 5 titres, ne change pas ce passé."""
+    dates = pd.bdate_range("2021-06-01", periods=9)
+    beta = np.array([1.0, -1.5, 0.5])
+    days = {d: _synthetic_bonds(beta, LAM, d)[-n:] for d, n in zip(dates, [3] * 3 + [4] * 3 + [5] * 3)}
+    sv = pd.DataFrame([[2.0, -1.0, 0.0, 0.0, 1.5, 5.0]] * len(dates), columns=B.SV_COLS)
+    raw = {k: sv.assign(date=dates) for k in ("bbk_sv", "ecb_sv")}
+
+    def build(n):
+        monkeypatch.setattr(B, "_ns_day_inputs", lambda raw: {d: days[d] for d in dates[:n]})
+        ns, fits, meta = B.build_ns(raw, dates[:n])
+        return ns, fits, json.loads(json.dumps(meta, allow_nan=False))
+
+    ns3, fits3, meta3 = build(3)
+    assert fits3["lam"].isna().all() and ns3["be_ns"].isna().all() and ns3["be_ns_ecb"].isna().all()
+    assert meta3["n_days"] == 0
+    assert all(meta3[k] is None for k in ("lam", "lam2", "p10", "p90", "share_at_bounds"))
+    ns4, _, meta4 = build(6)
+    assert meta4["lam"] is not None and meta4["lam2"] is None
+    ns5, _, meta5 = build(9)
+    assert meta5["lam2"] is not None
+    for ns in (ns4, ns5):
+        assert ns.loc[~ns["date"].isin(dates[:3]), "be_ns"].notna().all()
+        pd.testing.assert_frame_equal(ns[ns["date"].isin(dates[:3])], ns3, check_exact=True)
 
 
 def _fits_row(d, m_min, m_max, n=3, rmse=0.5):
