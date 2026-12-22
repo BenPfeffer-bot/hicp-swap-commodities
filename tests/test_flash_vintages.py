@@ -115,18 +115,34 @@ def releases() -> pd.DataFrame:
     return pd.read_parquet(sp.RELEASES_PARQUET)
 
 
-def test_flash_released_before_final(releases):
-    fl = releases[releases["vintage"] == "flash"]
-    if fl.empty:
-        pytest.skip("aucune ligne vintage='flash'")
-    comp = {"hicp_ea_flash_headline": "hicp_ea_final_headline", "hicp_ea_flash_core": "hicp_ea_final_core",
+FINAL_OF = {"hicp_ea_flash_headline": "hicp_ea_final_headline", "hicp_ea_flash_core": "hicp_ea_final_core",
             "hicp_ea_flash_energy": "hicp_ea_final_energy"}
+
+
+def final_due(indicator: str, ref: pd.Timestamp) -> bool:
+    """Le final de `ref` était-il publié quand le cache Eurostat a été téléchargé ?"""
+    raw = dm.load_raw(dm.IND_BY_NAME[indicator].raw)
+    released = dm.ea_final_releases().get(ref)
+    if released is None:  # date inconnue : le mois suivant dans la série prouve la publication
+        return (raw["ref_period"] == ref + pd.DateOffset(months=1)).any()
+    return released <= raw["fetched_at"].iloc[0]
+
+
+def flash_final_errors(releases: pd.DataFrame) -> list:
+    """Flashs publiés après leur final, ou sans final alors qu'il était déjà publié."""
     fin = releases.set_index(["indicator", "ref_period"])["release_date"]
     bad = []
-    for r in fl.itertuples(index=False):
-        f = fin.get((comp[r.indicator], r.ref_period))
-        if f is None or not r.release_date <= f:
+    for r in releases[releases["vintage"] == "flash"].itertuples(index=False):
+        f = fin.get((FINAL_OF[r.indicator], r.ref_period))
+        if final_due(FINAL_OF[r.indicator], r.ref_period) if f is None else not r.release_date <= f:
             bad.append((r.indicator, r.ref_period.date(), r.release_date.date(), f))
+    return bad
+
+
+def test_flash_released_before_final(releases):
+    if not (releases["vintage"] == "flash").any():
+        pytest.skip("aucune ligne vintage='flash'")
+    bad = flash_final_errors(releases)
     assert not bad, bad[:5]
 
 
@@ -304,6 +320,32 @@ def test_final_not_before_release_waits_when_the_date_is_unknown(fetch_hicp):
     write_alfred(ref)
     fetch_hicp("2028-02-02 12:00", "e", ref=pd.Timestamp("2028-01-01"))
     assert row() == (dm.rule_final_ea(ref), "rule")
+
+
+def test_flash_final_check_before_and_after_release(fetch_hicp, monkeypatch):
+    """Le même flash de novembre : seul avant la publication du final, avec un final obligatoire après."""
+    monkeypatch.setattr(dm, "INDICATORS", [i for i in dm.INDICATORS if i.name in FINAL_OF or i in FINALS])
+    flash = pd.DataFrame({"ref_period": [NOV], "release_date": [pd.Timestamp("2026-12-01")], "headline_yoy": [2.2],
+                          "core_yoy": [2.2], "energy_yoy": [2.2]})
+
+    def rel() -> pd.DataFrame:
+        r = sp.apply_flash_vintages(dm.build_calendar(), flash)
+        assert (r["vintage"] == "flash").sum() == 3
+        return r
+
+    def is_final(r):
+        return r["indicator"].isin(FINAL_OF.values()) & (r["ref_period"] == NOV)
+
+    fetch_hicp("2026-12-08 12:00", "e")
+    before = rel()
+    assert not is_final(before).any() and flash_final_errors(before) == []
+
+    fetch_hicp("2026-12-17 11:00")
+    after = rel()
+    assert is_final(after).sum() == 3 and flash_final_errors(after) == []
+    assert len(flash_final_errors(after[~is_final(after)])) == 3                # final publié mais absent
+    late = after.assign(release_date=after["release_date"].mask(is_final(after), pd.Timestamp("2026-11-30")))
+    assert len(flash_final_errors(late)) == 3                                   # final daté avant le flash
 
 
 # --- quota / backoff (réponses simulées, sans réseau) ----------------------------------
