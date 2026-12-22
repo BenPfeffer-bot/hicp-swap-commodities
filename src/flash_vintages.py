@@ -69,7 +69,8 @@ MAX_GAP_PP = 0.3
 
 COLUMNS = ["ref_period", "release_date", "headline_yoy", "core_yoy", "energy_yoy",
            "source_url", "parse_status"]
-SERIES = {"headline_yoy": "hicp_ea_total", "core_yoy": "hicp_ea_core", "energy_yoy": "hicp_ea_energy"}
+SERIES = {"headline_yoy": "hicp_ea_final_headline", "core_yoy": "hicp_ea_final_core",
+          "energy_yoy": "hicp_ea_final_energy"}
 
 MONTHS = {m: i for i, m in enumerate(
     ["january", "february", "march", "april", "may", "june", "july", "august",
@@ -577,10 +578,10 @@ def write_coverage(df: pd.DataFrame, stop: str) -> None:
 
 
 def final_values() -> pd.DataFrame:
-    """Valeurs finales actuelles (Eurostat prc_hicp_minr, cache data-macro)."""
+    """Valeurs finales publiées (Eurostat prc_hicp_minr, cache data-macro)."""
     parts = []
-    for col, key in SERIES.items():
-        parts.append(dm.load_raw(key).set_index("ref_period")["value"].rename(col))
+    for col, name in SERIES.items():
+        parts.append(dm.build_indicator(dm.IND_BY_NAME[name]).set_index("ref_period")["actual"].rename(col))
     return pd.concat(parts, axis=1)
 
 

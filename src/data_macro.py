@@ -16,9 +16,9 @@ Usage
     uv run python -m src.data_macro calendar
 
 `fetch` met chaque série en cache dans ``data/raw/macro/<key>.parquet`` (2e exécution =
-« cache hit »). `calendar` écrit ``data/raw/macro/calendar.parquet`` (indicator,
-ref_period, release_date, date_source, actual, vintage, unit) et
-``data/work/data-macro/calendar.md``.
+« cache hit »), sauf un cache Eurostat sans `fetched_at`, retéléchargé.
+`calendar` écrit ``data/raw/macro/calendar.parquet`` (indicator, ref_period,
+release_date, date_source, actual, vintage, unit) et ``data/work/data-macro/calendar.md``.
 
 La clé FRED est lue depuis ``.env`` (FRED_API_KEY) et n'est jamais affichée : les erreurs
 HTTP ne renvoient que le code statut.
@@ -102,7 +102,13 @@ def _fred_key() -> str:
     return key
 
 
+def _now() -> pd.Timestamp:
+    return pd.Timestamp.now(tz="UTC")
+
+
 def fetch_eurostat(r: RawSeries) -> pd.DataFrame:
+    """ref_period, value, estimated (drapeau « e » d'Eurostat : flash), fetched_at (UTC)."""
+    fetched_at = _now()
     resp = requests.get(EUROSTAT_URL.format(ds=r.ident) + "?" + r.query, timeout=TIMEOUT)
     if resp.status_code != 200:
         raise RuntimeError(f"Eurostat {r.ident} ({r.query}): HTTP {resp.status_code}")
@@ -111,11 +117,13 @@ def fetch_eurostat(r: RawSeries) -> pd.DataFrame:
     if any(s != 1 for s in sizes[:-1]):
         raise RuntimeError(f"Eurostat {r.ident}: requête ambiguë, tailles {dict(zip(j['id'], sizes))}")
     times = {v: k for k, v in j["dimension"]["time"]["category"]["index"].items()}
-    rows = [(times[int(i)], float(v)) for i, v in j.get("value", {}).items() if v is not None]
+    status = j.get("status", {})
+    rows = [(times[int(i)], float(v), "e" in status.get(i, "")) for i, v in j.get("value", {}).items() if v is not None]
     if not rows:
         raise RuntimeError(f"Eurostat {r.ident} ({r.query}): aucune observation")
-    df = pd.DataFrame(rows, columns=["ref_period", "value"])
+    df = pd.DataFrame(rows, columns=["ref_period", "value", "estimated"])
     df["ref_period"] = pd.PeriodIndex(df["ref_period"], freq="M").to_timestamp()
+    df["fetched_at"] = fetched_at
     return df.sort_values("ref_period").reset_index(drop=True)
 
 
@@ -163,7 +171,7 @@ def fetch_all(refresh: bool = False) -> None:
     failures = []
     for r in RAW:
         path = cache_path(r.key)
-        if path.exists() and not refresh:
+        if path.exists() and not refresh and (r.source != "eurostat" or "fetched_at" in pd.read_parquet(path)):
             print(f"cache hit  {r.key}")
             continue
         try:
@@ -257,7 +265,7 @@ def rule_bcs(ref: pd.Timestamp) -> pd.Timestamp:
 RULES_DOC = {
     "flash_ea": "dernier jour ouvré TARGET du mois de référence m ; décembre → 4e jour ouvré de janvier",
     "flash_national": "dernier jour ouvré TARGET de m ; décembre → 4e jour ouvré de janvier (DE, FR, IT), dernier jour ouvré de décembre (ES)",
-    "final_ea": "exact (date de vintage ALFRED `CP0000EZ19M086NEST`) dès 2015-03 ; avant : 17 de m+1 (23 février pour janvier) reporté au jour ouvré suivant",
+    "final_ea": "valeur ni estimée (« e ») ni téléchargée avant la publication (11 h, Bruxelles) ; date : exact (date de vintage ALFRED `CP0000EZ19M086NEST`) dès 2015-03 ; avant : 17 de m+1 (23 février pour janvier) reporté au jour ouvré suivant",
     "ppi": "3e jour ouvré TARGET de m+2",
     "bcs": "avant-dernier jour ouvré TARGET de m (publication BCS de la Commission) ; agrégat EA21 (EA20 arrêté à 2025-12 après l'entrée de la Bulgarie)",
 }
@@ -319,6 +327,7 @@ def ea_final_exact_dates() -> pd.DataFrame:
 
 
 EXACT_MAX_GAP_BDAYS = 3
+FINAL_TIME = pd.Timedelta(hours=11)  # heure de publication d'Eurostat, à Bruxelles
 
 
 def ea_final_exact_dates_checked() -> pd.DataFrame:
@@ -386,6 +395,11 @@ def build_indicator(ind: Indicator) -> pd.DataFrame:
             hit = df["ref_period"].isin(exact.index)
             df.loc[hit, "release_date"] = df.loc[hit, "ref_period"].map(exact).values
             df.loc[hit, "date_source"] = "exact"
+            if "fetched_at" not in df:
+                raise RuntimeError(f"{cache_path(ind.raw)} sans fetched_at — relancer `python -m src.data_macro fetch`")
+            # L'heure du téléchargement, pas celle du calcul : un cache d'avant la publication contient le flash.
+            released = (df["release_date"] + FINAL_TIME).dt.tz_localize("Europe/Brussels")
+            df = df[~df["estimated"] & (released <= df["fetched_at"])].copy()
         df["vintage"] = "latest"
     elif ind.kind == "alfred_mom":
         df = alfred_mom_first_release(load_raw(ind.raw))

@@ -15,6 +15,7 @@ import pandas as pd
 import pytest
 from conftest import need
 
+from src import data_macro as dm
 from src import flash_vintages as fv
 from src import surprise as sp
 
@@ -167,6 +168,78 @@ def test_apply_flash_vintages_leaves_unmatched_rows():
     assert out.loc[0, ["actual", "vintage", "date_source"]].tolist() == [1.3, "flash", "exact"]
     assert out.loc[0, "release_date"] == pd.Timestamp("2020-02-03")
     assert out.loc[1:, "vintage"].eq("latest").all() and out.loc[2, "actual"] == 1.1
+
+
+# --- final jamais étiqueté avant sa publication ----------------------------------------
+NOV = pd.Timestamp("2026-11-01")
+FINALS = [i for i in dm.INDICATORS if i.kind == "eurostat_final"]
+
+
+@pytest.fixture
+def fetch_hicp(tmp_path, monkeypatch):
+    """fetch(heure de Bruxelles, statut de novembre 2026) : remplit le cache HICP EA comme `data_macro fetch`."""
+    monkeypatch.setattr(dm, "RAW_DIR", tmp_path)
+    monkeypatch.setattr(dm, "RAW", [r for r in dm.RAW if r.key.startswith("hicp_ea_")])
+    pd.DataFrame({"ref_period": pd.to_datetime(["2026-09-01", "2026-10-01"]),
+                  "realtime_start": pd.to_datetime(["2026-10-16", "2026-11-18"]),
+                  "realtime_end": pd.Timestamp("2262-04-11"), "value": [130.0, 130.2],
+                  }).to_parquet(dm.cache_path("alfred_hicp_ez19"))
+
+    class Resp:
+        status_code = 200
+
+        def __init__(self, status):
+            self.status = status
+
+        def json(self):
+            return {"id": ["geo", "time"], "size": [1, 2], "value": {"0": 2.1, "1": 2.2}, "status": self.status,
+                    "dimension": {"time": {"category": {"index": {"2026-10": 0, "2026-11": 1}}}}}
+
+    def fetch(now, status=None, refresh=True):
+        monkeypatch.setattr(dm, "_now", lambda: pd.Timestamp(now, tz="Europe/Brussels"), raising=False)
+        monkeypatch.setattr(dm.requests, "get", lambda *a, **k: Resp({"1": status} if status else {}))
+        dm.fetch_all(refresh=refresh)
+
+    return fetch
+
+
+@pytest.mark.parametrize("now, status, is_final", [
+    ("2026-12-02 12:00", "e", False),    # flash
+    ("2026-12-02 12:00", None, False),   # drapeau absent, mais final pas encore publié
+    ("2026-12-17 10:59", None, False),
+    ("2026-12-17 11:00", None, True),
+    ("2026-12-18 12:00", "de", False),   # publication en retard sur la règle : toujours estimé
+    ("2026-12-18 12:00", "d", True),
+])
+def test_final_not_before_release(fetch_hicp, now, status, is_final):
+    fetch_hicp(now, status)
+    for ind in FINALS:
+        df = dm.build_indicator(ind).set_index("ref_period")["actual"]
+        assert df.get(pd.Timestamp("2026-10-01")) == 2.1
+        assert (NOV in df.index) == is_final
+    assert (NOV in fv.final_values().index) == is_final
+    flash = dm.build_indicator(dm.IND_BY_NAME["hicp_ea_flash_headline"]).set_index("ref_period")
+    assert flash.loc[NOV, "actual"] == 2.2
+
+
+@pytest.mark.parametrize("status", ["e", None])
+def test_final_not_before_release_with_stale_cache(fetch_hicp, status):
+    """Un cache du 2 décembre relu le 18 ne fait pas du flash un final ; un rafraîchissement, oui."""
+    fetch_hicp("2026-12-02 12:00", status)
+    fetch_hicp("2026-12-18 12:00", refresh=False)
+    assert NOV not in dm.build_indicator(FINALS[0])["ref_period"].tolist()
+    fetch_hicp("2026-12-18 12:00")
+    assert NOV in dm.build_indicator(FINALS[0])["ref_period"].tolist()
+
+
+def test_final_not_before_release_with_cache_without_fetch_time(fetch_hicp):
+    """Cache d'avant `fetched_at` : refusé pour les finals, puis retéléchargé sans `--refresh`."""
+    for r in dm.RAW:
+        pd.DataFrame({"ref_period": [NOV], "value": [2.2]}).to_parquet(dm.cache_path(r.key))
+    with pytest.raises(RuntimeError, match="data_macro fetch"):
+        dm.build_indicator(FINALS[0])
+    fetch_hicp("2026-12-18 12:00", refresh=False)
+    assert NOV in dm.build_indicator(FINALS[0])["ref_period"].tolist()
 
 
 # --- quota / backoff (réponses simulées, sans réseau) ----------------------------------
