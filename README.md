@@ -34,6 +34,8 @@ Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se r
 
 `python -m src.linker_rv screen` (après `breakeven build`) affiche l'écran de valeur relative des Bund€i : point mort de chaque titre contre la courbe nominale, écart à la droite en maturité ajustée le jour même sur les Bund€i vivants (bp, > 0 = linker bon marché) et z-score sur 60 cotations, protocole de l'ancien `bund_rv`. Choix et limites : `docs/assumptions.md`, « Valeur relative Bund€i ».
 
+`python -m src.daily_sheet --refresh` télécharge les sources et imprime la fiche inflation du matin : points morts et signal, portage à un mois de chaque Bund€i, saisonnalité, prochains fixings. Chaque ligne porte sa date et sa source, et dit si la source est en retard. `--asof AAAA-MM-JJ[THH:MM]` (heure de Paris) refait la fiche d'une date passée avec ce qui était paru alors. Conventions : `docs/assumptions.md`, « Fiche du matin ».
+
 `python -m src.official_releases fetch [--month AAAA-MM]` lit l'IPCH flash et définitif de DE, ES, FR et IT chez Eurostat, l'INSEE, l'INE et l'Istat, et écrit `data/processed/official_releases.csv` : valeur, stade, source, heure de publication UTC. `python -m src.official_releases compare` (après `data_macro fetch`) affiche les écarts au flash et au cache du pipeline, et dit si le mois est dans le CPI US. Sans `--month`, le mois passe au suivant dès que le flash zone euro a pu paraître (un jour ouvré avant la date de règle). Sortie 1 si une source est injoignable ou a changé de format, 2 pour un mois antérieur à 2026-01, 3 si une valeur n'est pas encore publiée. Limites par source : `docs/assumptions.md`, « IPCH officiel par pays ».
 
 ## ML gelé (décision D7, 2026-12-11)
