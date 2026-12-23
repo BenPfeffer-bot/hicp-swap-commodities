@@ -1121,11 +1121,14 @@ def _num(x: float | None, spec: str, unit: str = "") -> str:
 
 def build_ns(raw: dict[str, pd.DataFrame], dates: pd.DatetimeIndex, weights: str = "inv_dur",
              verbose: bool = True, known: Callable[[pd.Timestamp], pd.Timestamp] | None = None,
-             ) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+             known_out: Callable[[pd.Timestamp], pd.Timestamp] | None = None) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """`known` : dernier mois HICPxT connu un jour donné ; `known_out` : la même règle pour les courbes de `dates`, sans effet sur λ."""
     days = _ns_day_inputs(raw) if known is None else _ns_day_inputs(raw, known)
     pre = prefit_lambda(days)
     lam = pre["lam"]
     lam2 = prefit_lambda2(days, lam)
+    if known_out is not None:
+        days |= _ns_day_inputs({**raw, "linkers": raw["linkers"][raw["linkers"]["date"].isin(dates)]}, known_out)
     fits = ns_curves(days, lam, lam2, weights)
     bbk = raw["bbk_sv"].set_index("date")[SV_COLS]
     ecb = raw["ecb_sv"].set_index("date")[SV_COLS]

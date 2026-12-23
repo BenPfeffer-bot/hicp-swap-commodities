@@ -85,7 +85,7 @@ def test_every_line_has_date_source_and_value_or_reason(fiche):
 
 
 def test_fresh_prices_have_no_alert_and_the_ecb_day_is_said_to_be_normal(fiche):
-    assert row(fiche, I30, "points morts")["mention"] == ""
+    assert row(fiche, I30, "points morts")["mention"] == "niveau avec 2026-11, signal avec 2026-10"
     ecb = row(fiche, "10 ans, nominal BCE")
     assert ecb["date"].date().isoformat() == "2026-12-18"  # à 8 h, la courbe de lundi n'est pas parue
     assert "EN RETARD" in ecb["mention"] and "délai normal" in ecb["mention"]
@@ -356,13 +356,40 @@ def test_pillars_keep_their_base_month_when_the_last_fixing_is_newer(raw, fixing
     pd.testing.assert_frame_equal(new, D.Z.build(cp, fix), rtol=1e-9)
 
 
-def test_the_two_rules_are_mentioned_only_when_they_differ(fiche, fixings):
-    said = fiche["mention"].str.contains("z et signal")
-    assert list(fiche.loc[said, "element"]) == ["dernier HICPxT définitif, 2026-11"]
-    assert "2026-11" in fiche.loc[said, "mention"].iloc[0] and "2026-10" in fiche.loc[said, "mention"].iloc[0]
+def test_a_bond_says_when_its_level_and_signal_use_different_months(fiche, fixings):
+    said = fiche["mention"].str.contains("signal avec")
+    assert list(fiche.loc[said, "bloc"]) == ["points morts"] * 3 and fiche.loc[said, "element"].str.startswith("Bund€i").all()
     for asof, last in (("2026-12-18T10:30", "2026-12-17"), ("2026-12-18T12:00", "2026-12-17"), ("2027-01-06T08:00", "2027-01-05")):
         t = D.sheet(D.parse_asof(asof), make_raw(last), fixings)
-        assert not t["mention"].str.contains("z et signal").any(), asof
+        assert not t["mention"].str.contains("signal avec").any(), asof
+
+
+def test_a_late_fixing_does_not_reach_the_signal_of_its_release_day(tmp_path):
+    d, data = pd.Timestamp("2027-01-05"), make_raw("2027-01-05")
+    lk = data["linkers"]
+    data["linkers"] = pd.concat([lk[(lk["date"] != d) | (lk["isin"] != I30)], quotes([d], [I30], real=0.98)], ignore_index=True)
+    path = write_fixings(tmp_path / "f.csv")
+    path.write_text(path.read_text().replace("2026-12-18T10:00:00Z", "2027-01-05T10:00:00Z"))
+    asof = D.parse_asof("2027-01-06T08:00")
+    cols, before = ["element", "date", "valeur", "z", "signal"], D.sheet(asof, data, path)
+    after = D.sheet(asof, data, bump_november(path))
+    bonds = before["element"].str.startswith("Bund€i") & (before["bloc"] == "points morts")
+    assert bonds.sum() == 3 and before.loc[bonds, "z"].notna().all()
+    pd.testing.assert_frame_equal(after.loc[bonds, cols], before.loc[bonds, cols])
+
+
+def test_lambda_is_estimated_with_the_cautious_rule_on_the_day_shown(monkeypatch):
+    d, data, metas = pd.Timestamp("2025-09-23"), make_raw("2025-09-23"), []
+    data["linkers"] = pd.concat([quotes([d], [i], r) for i, r in zip((I26, I30, I33, I46), (1.10, 1.15, 1.19, 1.25))])
+    build_ns = B.build_ns
+
+    def spy(*a, **k):
+        out = build_ns(*a, **k)
+        metas.append(out[2])
+        return out
+    monkeypatch.setattr(B, "build_ns", spy)
+    D.sheet(D.parse_asof("2025-09-24T13:00"), data)
+    assert metas[0]["lam"] == pytest.approx(0.517295, abs=1e-6)
 
 
 def test_before_eleven_on_the_release_day_the_fixing_is_unknown(tmp_path):

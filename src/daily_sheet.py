@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -138,7 +139,15 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
     # Mois manquants à NaN : `adjust` lit le fixing L et lèverait une erreur ; b_sa n'a besoin que de la saisonnalité.
     months = pd.date_range(fix.index[0], max(fix.index[-1], B.last_known_month(asof.tz_localize(None))), freq="MS")
     raw["hicpxt"] = pd.DataFrame({"month": months, "hicpxt": fix.reindex(months).to_numpy()})
-    bl = B.bond_level(raw)  # règle prudente à chaque date : l'historique du z-score
+
+    def known(x: pd.Timestamp) -> pd.Timestamp:  # niveaux affichés
+        return known_month(x, origin)
+
+    @cache
+    def cautious(x: pd.Timestamp) -> pd.Timestamp:  # historique, z et λ : 1er de m+2, ou plus tard si la parution l'est
+        return min(B.last_known_month(x), known(x))
+
+    bl = B.bond_level(raw, cautious)
     if bl.empty:
         raise ValueError(f"aucune cotation Bund€i avec courbe nominale avant {asof}")
     rows: list[dict] = []
@@ -155,10 +164,6 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
     d = bl["date"].max()
     e = raw["ecb_sv"].loc[raw["ecb_sv"]["date"].isin(bl["date"]), "date"].max()  # NaT sans date commune
     shown = {d, e, *bl[bl["isin"].isin(alive)].groupby("isin")["date"].max(), *Z.cash_pillars(bl)["date"].tail(1)} - {pd.NaT}
-
-    def known(x: pd.Timestamp) -> pd.Timestamp:  # date de parution pour les jours affichés, règle prudente avant
-        return known_month(x, origin) if x in shown else B.last_known_month(x)
-
     today = B.bond_level({**raw, "linkers": raw["linkers"][raw["linkers"]["date"].isin(shown)]}, known)
     level = pd.concat([bl[~bl["date"].isin(shown)], today], ignore_index=True)
     bonds = level[level["isin"].isin(alive)].sort_values("date").groupby("isin").tail(1).sort_values("resid_y")
@@ -168,10 +173,13 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
     screen = L.rv(bl).set_index(["date", "isin"])["z"]
     for r in bonds.itertuples(index=False):
         z = screen.get((r.date, r.isin), np.nan)
+        level_m, signal_m = known(r.date), cautious(r.date)
+        months_used = "" if level_m == signal_m else f"niveau avec {level_m:%Y-%m}, signal avec {signal_m:%Y-%m}"
         add("points morts", label[r.isin], r.b_sa, "% continu", r.date, PRICES,
-            note(late(r.date, asof, "linkers"), seasonal_gap(r.date), "" if np.isfinite(z) else "signal indisponible"),
+            note(late(r.date, asof, "linkers"), seasonal_gap(r.date), months_used if np.isfinite(z) else "signal indisponible"),
             z=z, signal=L.signal(z) or "neutre" if np.isfinite(z) else "")
-    ns = B.build_ns(raw, pd.DatetimeIndex([d, e]).dropna().unique(), verbose=False, known=known)[0].set_index(["date", "tenor"])
+    ns = B.build_ns(raw, pd.DatetimeIndex([d, e]).dropna().unique(), verbose=False, known=cautious,
+                    known_out=known)[0].set_index(["date", "tenor"])
     no_fit = "vide : moins de 3 titres, maturité hors des titres cotés ou ajustement rejeté"
     for T in sorted(B.L1_TENORS):
         v = ns.loc[(d, f"{T}y"), "be_ns"]
@@ -225,12 +233,9 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
 
     # 4. fixings
     last, o = origin.index[-1], origin.iloc[-1]
-    split = max((x for x in shown if known(x) != B.last_known_month(x)), default=None)
-    two_rules = "" if split is None else (f"niveaux au {split.date()} calculés avec {known(split):%Y-%m}, "
-                                          f"z et signal avec {B.last_known_month(split):%Y-%m} (règle du 1er de m+2)")
     out = cal[(cal["release"] == "final") & (cal["at"] <= asof) & (cal["month"] > last)]
     add("fixings", f"dernier HICPxT définitif, {last:%Y-%m}", float(o["value"]), f"indice, base {o['base']}", o["at"], FIXINGS,
-        note(*(f"EN RETARD : {why_missing(m, cal, asof)}" for m in out["month"]), two_rules))
+        note(*(f"EN RETARD : {why_missing(m, cal, asof)}" for m in out["month"])))
     for r in cal[cal["at"] > asof].head(3).itertuples(index=False):
         kind = "définitif" if r.release == "final" else "flash"
         add("fixings", f"prochain {kind}, {r.month:%Y-%m}", (r.at.date() - asof.date()).days, "jours", r.at,
