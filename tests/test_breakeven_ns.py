@@ -157,9 +157,19 @@ def test_fisher_exact():
     bbk, ecb = _curves(d)
     fr = _fits_row(d, 4.0, 20.0)
     out = B.ns_breakeven(fr, bbk, ecb, pd.DatetimeIndex([d])).set_index("tenor")
-    zn = B.svensson(bbk.loc[d].to_numpy(), np.array([10.0]))[0]
+    zn = 100 * np.log(1 + B.svensson(bbk.loc[d].to_numpy(), np.array([10.0]))[0] / 100)  # taux annuel -> continu
     zr = B.ns_zero(fr.loc[0, "beta"], 10.0 - 0.005, LAM)[0]
     assert abs(out.loc["10y", "be_ns"] - np.expm1((zn - zr) / 100) * 100) < 1e-12
+
+
+def test_ns_breakeven_reads_bundesbank_as_annual_and_ecb_as_continuous():
+    """Nominal de 3 % annuel (Bundesbank) ou ln(1,03) continu (BCE), réel continu de 1 % : même point mort annuel."""
+    d = pd.Timestamp("2025-06-02")
+    fits = _fits_row(d, 4.0, 20.0)
+    fits.at[0, "beta"] = [1.0, 0.0, 0.0]
+    bbk, ecb = (pd.DataFrame([[z, 0.0, 0.0, 0.0, 1.0, 2.0]], columns=B.SV_COLS, index=[d]) for z in (3.0, 100 * np.log(1.03)))
+    out = B.ns_breakeven(fits, bbk, ecb, pd.DatetimeIndex([d])).set_index("tenor")
+    assert out.loc["10y", ["be_ns", "be_ns_ecb"]].tolist() == pytest.approx([100 * (1.03 * np.exp(-0.01) - 1)] * 2, abs=1e-9)
 
 
 # ---------------------------------------------------------------- sur le fichier produit

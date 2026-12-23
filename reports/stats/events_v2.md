@@ -1,5 +1,7 @@
 # (e) Event study v2 : 17 indicateurs, MDE, Holm ; composante énergie des flashs
 
+> **À recalculer (2026-12-23).** Chiffres d'avant la correction de la courbe nominale Bundesbank, un taux annuel lu comme continu : point mort trop haut de z − ln(1+z), soit, en médiane annuelle, moins de 0,3 bp de 2015 à 2021 et 2,4 à 5 bp depuis 2023. Les données de marché, macro et FRED nécessaires manquaient pour les refaire. Le Δ de cette erreur est petit (10y : σ 0,08 bp par jour, 0,18 par semaine, contre 3,2 et 7,0 pour le point mort), mais l'effet sur ces résultats n'a pas été mesuré. Détail : `docs/assumptions.md`, « Point mort (breakeven) ».
+
 Δbe sur [−1,+1] = be(t+1) − be(t−2) (bp), t = 1er jour TARGET ≥ release_date, régressé sur `surprise_z` (NW 1 lag). « + Brent » : même régression avec Δlog Brent sur la même fenêtre (%) en contrôle, ce qui retire du bruit. MDE = 2,80 × se (5 % bilatéral, puissance 80 %), en bp par σ de surprise. p Holm : correction de Holm sur les 17 indicateurs, séparément pour chaque cible et chaque fenêtre. Hebdo : Δbe de la semaine W-FRI contenant la publication.
 
 Flashs : `actual` = valeur du communiqué flash (`vintage=flash`) quand data-flash l'a trouvée, sinon valeur finale (erreur de mesure, β biaisé vers 0). Part `vintage=flash` dans les événements du panel : hicp_de_flash 0,0 % (0), hicp_ea_flash_core 21,7 % (31), hicp_ea_flash_energy 21,7 % (31), hicp_ea_flash_headline 79,0 % (113), hicp_es_flash 0,0 % (0), hicp_fr_flash 0,0 % (0), hicp_it_flash 0,0 % (0).

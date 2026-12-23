@@ -1,5 +1,7 @@
 # Cointégration et causalité de Granger
 
+> **À recalculer (2026-12-23).** Chiffres d'avant la correction de la courbe nominale Bundesbank, un taux annuel lu comme continu : point mort trop haut de z − ln(1+z), soit, en médiane annuelle, moins de 0,3 bp de 2015 à 2021 et 2,4 à 5 bp depuis 2023. Les données de marché, macro et FRED nécessaires manquaient pour les refaire. Le Δ de cette erreur est petit (10y : σ 0,08 bp par jour, 0,18 par semaine, contre 3,2 et 7,0 pour le point mort), mais l'effet sur ces résultats n'a pas été mesuré. Détail : `docs/assumptions.md`, « Point mort (breakeven) ».
+
 Point mort en %, log-prix ; lags choisis par AIC sur un VAR en niveaux (max 10 en journalier, 8 en hebdo). Johansen : constante non restreinte (det_order=0), k_ar_diff = p − 1, trace à 95 %.
 
 ## Point mort DE 10y — jour

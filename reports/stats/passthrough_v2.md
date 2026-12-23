@@ -1,5 +1,7 @@
 # Pass-through v2 : Dimson, Δ sur 2 jours, contrôles
 
+> **À recalculer (2026-12-23).** Chiffres d'avant la correction de la courbe nominale Bundesbank, un taux annuel lu comme continu : point mort trop haut de z − ln(1+z), soit, en médiane annuelle, moins de 0,3 bp de 2015 à 2021 et 2,4 à 5 bp depuis 2023. Les données de marché, macro et FRED nécessaires manquaient pour les refaire. Le Δ de cette erreur est petit (10y : σ 0,08 bp par jour, 0,18 par semaine, contre 3,2 et 7,0 pour le point mort), mais l'effet sur ces résultats n'a pas été mesuré. Détail : `docs/assumptions.md`, « Point mort (breakeven) ».
+
 Δbe (bp) ~ rendements log (%) ; cellule = coefficient Brent (t HAC) ; pour Dimson, somme t + t−1 (t du test de la somme). Contrôles : Δ point mort US de même maturité décalé d'1 jour ouvré (`dus`, bp), Δ taux nominal ZC DE de même maturité (`dnom`, bp), ΔVIX décalé d'1 jour (points) ; Δlog EURUSD (fixing BCE) fait déjà partie des 6 séries de la régression jointe. Journalier : NW 5 lags ; hebdo W-FRI : NW 4 lags. Toutes les spécifications sont rapportées, sans sélection.
 
 ## be_10y (Svensson) — jour

@@ -36,7 +36,7 @@ def make_raw(last="2026-12-21") -> dict[str, pd.DataFrame]:
     both = old.append(days)
     curve = pd.DataFrame({"date": both, "B0": 3.0, "B1": 0.0, "B2": 0.0, "B3": 0.0, "T1": 1.0, "T2": 2.0})
     return {"linkers": pd.concat([quotes(old, [I26, I30, I33, I46]), quotes(days, [I30, I33, I46])], ignore_index=True),
-            "bbk_sv": curve, "ecb_sv": curve.copy(), "estr": pd.DataFrame({"date": both, "value": 2.4})}
+            "bbk_sv": curve.assign(B0=100 * np.expm1(0.03)), "ecb_sv": curve, "estr": pd.DataFrame({"date": both, "value": 2.4})}
 
 
 def write_fixings(path, last="2026-11", drop=(), extra=()):

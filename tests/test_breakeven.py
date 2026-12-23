@@ -162,6 +162,25 @@ def test_svensson_zero_function():
     assert abs(B.svensson(p, np.array([500.0]))[0] - 2.0) < 1e-2
 
 
+def _flat(rate: float, d: pd.Timestamp) -> pd.DataFrame:
+    return pd.DataFrame({"date": [d], "B0": rate, "B1": 0.0, "B2": 0.0, "B3": 0.0, "T1": 1.0, "T2": 2.0})
+
+
+def test_bond_level_reads_bundesbank_as_annual_and_ecb_as_continuous():
+    """Nominal plat de 3 % annuel (Bundesbank), ln(1,03) en continu (BCE), point mort continu de 2 % : les deux le redonnent."""
+    isin, d = "DE0001030583", pd.Timestamp("2026-12-21")
+    s = B._settle(d)
+    t, cf, accrued, _ = B._bond_cf(isin, s)
+    clean = float((cf * 1.03 ** -t * np.exp(0.02 * t)).sum() - accrued)
+    quotes = [(d, isin, "KCP", clean), (d, isin, "REN", B.isma_yield(isin, s, clean))]
+    months = pd.date_range("2014-01-01", "2026-11-01", freq="MS")
+    r = B.bond_level({"linkers": pd.DataFrame(quotes, columns=["date", "isin", "item", "value"]),
+                      "hicpxt": pd.DataFrame({"month": months, "hicpxt": 100 * np.exp(0.002 * np.arange(len(months)))}),
+                      "bbk_sv": _flat(3.0, d), "ecb_sv": _flat(100 * np.log(1.03), d)}).iloc[0]
+    assert r["b_raw"] == pytest.approx(2.0, abs=1e-6)
+    assert r["b_ecb_sa"] == pytest.approx(2.0, abs=1e-6)
+
+
 def test_build_checks_contract_before_writing_ns_outputs(tmp_path, monkeypatch):
     """Un breakeven hors contrat échoue avant d'écrire ns_fits, ns_meta et breakeven.parquet."""
     d = pd.Timestamp("2020-01-02")
