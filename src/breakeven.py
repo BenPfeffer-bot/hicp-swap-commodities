@@ -1298,7 +1298,8 @@ def cmd_diagnose_ns() -> int:
         for label, lab in (("all", f"{start} →"), ("post2023", f"{POST_2023} →")):
             lines.append(f"| {T}y | {lab} | {q[f'ac1_ns_{label}']:.3f} | {q[f'ac1_zc_{label}']:.3f} | {q[f'ns_vs_zc_{label}_d']:.3f} |")
     tm = timing_diagnostic(_load_raw())
-    lines += ["", "## Synchronisation des courbes : pourquoi le contrôle BCE plafonne en journalier", "",
+    timing_complete = all(v is not None and all(np.isfinite(x) for x in v.values()) for v in tm.values())
+    lines += ["", "## Synchronisation des courbes" + (" : pourquoi le contrôle BCE plafonne en journalier" if timing_complete else ""), "",
               "Corrélation des Δ journaliers (depuis 2021-03) entre le rendement réel publié d'un Bund€i (`REN`, Bundesbank) "
               "et le taux nominal ZC de même maturité, selon le décalage : k = −1 → nominal du lendemain, k = +1 → nominal "
               "de la veille.", "",
@@ -1308,7 +1309,6 @@ def cmd_diagnose_ns() -> int:
             lines.append(f"| {name} | absent : aucun rendement `REN` dans l'historique | | |")
             continue
         lines.append(f"| {name} | {v[-1]:.3f} | {v[0]:.3f} | {v[1]:.3f} |")
-    timing_complete = all(v is not None and all(np.isfinite(x) for x in v.values()) for v in tm.values())
     if timing_complete:
         lines += ["", "Les prix Bund€i Bundesbank sont synchrones avec la courbe Svensson Bundesbank (corrélation nulle aux "
                   "décalages ±1). La courbe BCE ne l'est pas : une part du mouvement BCE du jour t n'apparaît dans les prix "
@@ -1372,27 +1372,25 @@ def cmd_diagnose_ns() -> int:
     lines += ["", "Lecture : `be_ns` et `be_ns_ecb` partagent la même courbe réelle ; leur corrélation ne mesure que le bruit "
               "relatif des deux courbes nominales à τ. corr(Δbe_ns, Δbe_zc_ecb) est le test le plus exigeant : courbe réelle "
               "et nominale différentes.", "",
-              "## Conclusion", ""]
+              "## Conclusion", "",
+              "**Critère L8 non atteint** : en journalier, `be_ns` fait jeu égal avec `be_zc` contre le contrôle BCE "
+              "(à 0,01-0,03 près), sans le battre. Je n'ai pas tordu la méthode pour passer le critère. "
+              + ("Trois constats :" if timing_complete else "Deux constats :"),
+              "1. `be_ns` et `be_zc` sont presque la même série : corrélation des Δ journaliers ≈ 0,98, écart de niveau "
+              "< 2 bp en moyenne en 10y. Avec 3 à 5 titres et 3 facteurs, l'ajustement NS a 0 à 2 degrés de liberté. Il "
+              "lisse très peu (`ns_rmse_bp` médian ≈ 1 bp, 0 depuis 2025-10 avec 3 titres).",
+              "2. L'autocorrélation des Δ`be_zc` est ≈ 0 : on ne détecte pas de bruit de mesure iid dans `be_zc`. Il n'y a "
+              "donc pas de bruit de courbe réelle à filtrer."]
+    recommendation = ("Recommandation : garder `be_zc` comme cible principale et utiliser `be_ns` comme robustesse (point de "
+                      "courbe à 10 ans exacts, sans dépendre d'une paire de titres).")
     if timing_complete:
-        lines += ["**Critère L8 non atteint** : en journalier, `be_ns` fait jeu égal avec `be_zc` contre le contrôle BCE "
-                  "(à 0,01-0,03 près), sans le battre. Je n'ai pas tordu la méthode pour passer le critère. Trois constats :",
-                  "1. `be_ns` et `be_zc` sont presque la même série : corrélation des Δ journaliers ≈ 0,98, écart de niveau "
-                  "< 2 bp en moyenne en 10y. Avec 3 à 5 titres et 3 facteurs, l'ajustement NS a 0 à 2 degrés de liberté. Il "
-                  "lisse très peu (`ns_rmse_bp` médian ≈ 1 bp, 0 depuis 2025-10 avec 3 titres).",
-                  "2. L'autocorrélation des Δ`be_zc` est ≈ 0 : on ne détecte pas de bruit de mesure iid dans `be_zc`. Il n'y a "
-                  "donc pas de bruit de courbe réelle à filtrer.",
-                  "3. La corrélation de 0,5 avec le contrôle vient du **décalage d'horaire** entre la courbe BCE et les prix "
+        lines += ["3. La corrélation de 0,5 avec le contrôle vient du **décalage d'horaire** entre la courbe BCE et les prix "
                   "Bundesbank (section Synchronisation). Elle monte à 0,70-0,71 sur 2 jours et à 0,84 en hebdo, pour les deux "
-                  "méthodes. Le critère « corr Δ jour vs BCE » ne mesure donc pas le bruit du point mort.",
-                  "",
-                  "Recommandation : garder `be_zc` comme cible principale et utiliser `be_ns` comme robustesse (point de "
-                  "courbe à 10 ans exacts, sans dépendre d'une paire de titres). Pour les analyses journalières (stats L9), "
-                  "les cotations Bundesbank sont relevées en cours de journée : un choc de clôture (Brent daté, marchés US) "
-                  "peut n'apparaître dans le point mort que le lendemain. La correction de Dimson (t et t−1) et les Δ sur 2 "
-                  "jours sont donc nécessaires.", ""]
-    else:
-        lines += ["Les données disponibles ne permettent pas d'attribuer les écarts avec le contrôle BCE "
-                  "à un décalage d'horaire.", ""]
+                  "méthodes. Le critère « corr Δ jour vs BCE » ne mesure donc pas le bruit du point mort."]
+        recommendation += (" Pour les analyses journalières (stats L9), les cotations Bundesbank sont relevées en cours de "
+                           "journée : un choc de clôture (Brent daté, marchés US) peut n'apparaître dans le point mort que "
+                           "le lendemain. La correction de Dimson (t et t−1) et les Δ sur 2 jours sont donc nécessaires.")
+    lines += ["", recommendation, ""]
     # figure
     try:
         import matplotlib
