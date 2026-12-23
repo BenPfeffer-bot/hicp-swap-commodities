@@ -414,15 +414,39 @@ def test_a_day_without_published_yields_keeps_its_values(raw, fixings):
     assert not full["mention"].str.contains(UNCHECKED).any()
 
 
-def test_one_bond_without_its_published_yield_is_named(raw, fixings):
+def no_yield(raw, isin, day="2026-12-21"):
     lk = raw["linkers"]
-    gone = (lk["date"] == "2026-12-21") & (lk["isin"] == I30) & (lk["item"] == "REN")
-    t = D.sheet(MORNING, {**raw, "linkers": lk[~gone]}, fixings)
-    said = t["mention"].str.contains(UNCHECKED)
+    return {**raw, "linkers": lk[(lk["date"] != day) | (lk["isin"] != isin) | (lk["item"] != "REN")]}
+
+
+def flagged(t) -> dict[str, set]:
+    g = t[t["mention"].str.contains(UNCHECKED)]
+    return {b: set(x["element"]) for b, x in g.groupby("bloc")}
+
+
+@pytest.mark.parametrize("isin, year, pillars", [(I30, 2030, (1, 2, 5)), (I33, 2033, (5, 10)), (I46, 2046, (10,))])
+def test_an_unchecked_price_is_named_where_it_is_read(isin, year, pillars, raw, fixings):
+    bond = f"Bund€i {year} {isin}"
     # À 8 h, la courbe au nominal BCE date du 18 : ses prix sont contrôlés.
-    assert set(t.loc[said, "element"]) == {f"Bund€i 2030 {I30}", "courbe ajustée 5 ans", "courbe ajustée 10 ans",
-                                           *(f"pilier ZC synthétique {p} ans" for p in D.Z.PILLARS)}
-    assert UNCHECKED in row(t, I30, "points morts")["mention"] and UNCHECKED in row(t, I30, "portage 1 mois")["mention"]
+    assert flagged(D.sheet(MORNING, no_yield(raw, isin), fixings)) == {
+        "points morts": {bond, "courbe ajustée 5 ans", "courbe ajustée 10 ans", *(f"pilier ZC synthétique {p} ans" for p in pillars)},
+        "portage 1 mois": {bond}}
+
+
+def test_an_empty_value_only_gives_its_reason(raw, fixings):
+    lk = raw["linkers"]
+    two = {**no_yield({**raw, "linkers": lk[lk["isin"] != I33]}, I30), "estr": raw["estr"].head(0)}
+    t = D.sheet(MORNING, two, fixings)  # deux titres : pas de courbe ajustée ; pas d'€STR : pas de portage
+    empty = t["element"].str.startswith("courbe ajustée") | (t["bloc"] == "portage 1 mois")
+    assert t.loc[empty, "valeur"].isna().all() and t.loc[empty, "mention"].str.contains("vide : ").all()
+    assert flagged(t) == {"points morts": {f"Bund€i 2030 {I30}", *(f"pilier ZC synthétique {p} ans" for p in D.Z.PILLARS)}}
+
+
+def test_a_bond_too_short_for_the_curves_does_not_flag_them(fixings):
+    data, d = make_raw("2025-12-09"), pd.Timestamp("2025-12-09")
+    short = quotes([d], [I26])  # moins de 6 mois à courir
+    data["linkers"] = pd.concat([data["linkers"], short[short["item"] == "KCP"]], ignore_index=True)
+    assert flagged(D.sheet(D.parse_asof("2025-12-10T13:00"), data, fixings)) == {}
 
 
 def test_an_inconsistent_quote_is_still_excluded(raw, fixings):
