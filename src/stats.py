@@ -433,7 +433,7 @@ def cmd_passthrough(panel: pd.DataFrame) -> None:
            "2017-10-23 (début du TTF). Sous-périodes : avant 2021 / 2021-2023 / après 2023. "
            "Cellule = coefficient (t HAC) et étoiles (10/5/1 %).", "",
            "Timing : les futures Yahoo clôturent après la Bundesbank ; en journalier h=1, une partie du "
-           "rendement de t est postérieure au be(t), ce qui atténue le coefficient — l'hebdo est la référence.", ""]
+           "rendement de t est postérieure au be(t), ce qui peut atténuer le coefficient (non testé) ; l'hebdo est la référence.", ""]
     specs = [("jour", lambda tt: daily_frame(panel, tt), [1, 5, 21], lambda h: h),
              ("hebdo", lambda tt: weekly_frame(panel, tt), [1, 4], lambda h: max(h, 1))]
     for t in TENORS:
@@ -693,13 +693,13 @@ def cmd_summary(panel: pd.DataFrame) -> None:
         "",
         f"1. **Le pétrole passe dans le point mort 10y : ~{f(bw[0])} bp pour +1 % de Brent** (hebdo, régression jointe, "
         f"t HAC {f(bw[1], 1)}) ; {f(b21[0])} bp sur 21 jours (t {f(b21[1], 1)}). En journalier h=1, seulement "
-        f"{f(bd[0])} bp (t {f(bd[1], 1)}) : bruit du point mort et clôtures non synchrones. Par sous-période (hebdo, "
+        f"{f(bd[0])} bp (t {f(bd[1], 1)}) ; explications possibles, non testées : bruit du point mort, clôtures non synchrones. Par sous-période (hebdo, "
         f"h=4 sem.) : {f(bsub[0][0])} / {f(bsub[1][0])} (n.s., p {pp(bsub[1][2])}) / {f(bsub[2][0])} bp avant 2021 / "
         f"2021-2023 / après 2023. Le cuivre ajoute {f(cw[0])} bp par % (t {f(cw[1], 1)}) ; R² hebdo h=4 = {f(r2w)}.",
         f"2. **Le gaz TTF pèse peu une fois le Brent contrôlé** : {f(tw[0])} bp par % en hebdo (t {f(tw[1], 1)}), "
         f"{f(tw4[0])} sur 4 semaines (t {f(tw4[1], 1)}), {f(t21[0])} sur 21 jours (t {f(t21[1], 1)}). "
         f"Winsorisé ou brut, même conclusion (21 j brut : {f(t21raw[0])}, t {f(t21raw[1], 1)}).",
-        f"3. **Cointégration point mort–Brent, pas point mort–TTF** : Engle-Granger p {pp(egb_d)} (jour) / "
+        f"3. **Cointégration point mort–Brent ; point mort 10y–TTF, pas établie au seuil de 5 %** : Engle-Granger p {pp(egb_d)} (jour) / "
         f"{pp(egb_w)} (hebdo), Johansen rang {jb} ; avec le TTF, p {pp(egt_d)} / {pp(egt_w)}, rang {jt}. "
         f"Granger en hebdo (Wald HAC) : Brent p {pp(g_w['brent'])}, cuivre p {pp(g_w['copper'])}, "
         f"TTF p {pp(g_w['ttf'])}. En journalier, {n_sig_d}/6 séries « causent » Δbe à 5 %, ce qui peut venir en "
