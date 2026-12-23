@@ -3,7 +3,7 @@
 Rien n'y entre qui soit publié après cette date ; une source en retard sur le dernier jour TARGET clos est marquée.
 Conventions (disponibilité des sources, portage) : `docs/assumptions.md`, section « Fiche du matin ».
 Usage : python -m src.daily_sheet [--asof 2026-12-22 | 2026-12-22T08:00] [--refresh]
-        (date seule = fin de ce jour à Paris ; sans --asof, maintenant ; --refresh retélécharge les sources)
+        (date seule = fin de ce jour à Paris ; sans --asof, maintenant ; --refresh actualise les sources)
 """
 from __future__ import annotations
 
@@ -25,6 +25,8 @@ ESTR_KEY = "B.EU000A2X2A25.WT"  # €STR, moyenne pondérée des volumes (%)
 FILES = {**{k: B.RAW_FILES[k] for k in ("linkers", "bbk_sv", "ecb_sv")}, "estr": B.NOMINAL_DIR / "ecb_estr.parquet"}
 # Heure de Paris de publication le jour TARGET suivant ; 0 = servi dès minuit (Bundesbank).
 HOUR = {"linkers": 0, "bbk_sv": 0, "ecb_sv": 12, "estr": 8}
+# A cached ECB date has six validated curve parameters or one €STR value. Linker quotes can lack REN or KCP.
+SKIP_IF_CURRENT = {"ecb_sv", "estr"}
 COLUMNS = ["bloc", "element", "valeur", "unite", "z", "signal", "date", "source", "mention"]
 MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre",
           "décembre")
@@ -219,28 +221,52 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
     return t
 
 
+def _validate_estr(rates: pd.DataFrame) -> None:
+    if "date" not in rates or rates["date"].isna().any() or rates["date"].duplicated().any():
+        raise RuntimeError("€STR : date absente ou en double")
+    if "value" not in rates or not np.isfinite(rates["value"].to_numpy()).all():
+        raise RuntimeError("€STR : taux absent ou non fini")
+
+
 def _fetch_estr() -> pd.DataFrame:
     df = B._ecb_csv(f"https://data-api.ecb.europa.eu/service/data/EST/{ESTR_KEY}", detail="dataonly")
-    return pd.DataFrame({"date": pd.to_datetime(df["TIME_PERIOD"]), "value": df["OBS_VALUE"].astype(float)}).dropna()
+    rates = pd.DataFrame({"date": pd.to_datetime(df["TIME_PERIOD"]), "value": df["OBS_VALUE"].astype(float)}).dropna()
+    _validate_estr(rates)
+    return rates
 
 
-def load_raw(refresh: bool = False) -> dict[str, pd.DataFrame]:
-    """Sources en cache ; `refresh` ou fichier absent : téléchargement. Une source injoignable garde son cache."""
+def load_raw(asof: pd.Timestamp, refresh: bool = False) -> dict[str, pd.DataFrame]:
+    """Avec refresh, télécharger les sources Bundesbank et les sources BCE en retard à asof."""
+    asof = asof.tz_convert(PARIS)
     fetchers = {"linkers": B._fetch_linkers, "bbk_sv": B._fetch_bbk_sv, "ecb_sv": B._fetch_ecb_sv, "estr": _fetch_estr}
+    raw = {}
     for name, path in FILES.items():
-        if path.exists() and not refresh:
-            continue
+        if path.exists():
+            if not refresh:
+                raw[name] = pd.read_parquet(path)
+                continue
+            try:
+                cached = pd.read_parquet(path)
+                if name == "estr":
+                    _validate_estr(cached)
+            except (OSError, ValueError, RuntimeError):
+                cached = None
+            if cached is not None and not cached.empty and "date" in cached:
+                raw[name] = cached
+                if name in SKIP_IF_CURRENT and (cached["date"] == last_due(asof, HOUR[name])).any():
+                    continue
         try:
             df = fetchers[name]()
             if df.empty:
                 raise RuntimeError("téléchargement vide")
             path.parent.mkdir(parents=True, exist_ok=True)
             df.to_parquet(path, index=False)
+            raw[name] = df
         except (requests.RequestException, RuntimeError) as e:
-            if not path.exists():
+            if name not in raw:
                 raise RuntimeError(f"{name} : ni téléchargement ({type(e).__name__}) ni cache") from e
             print(f"{name} : téléchargement échoué ({type(e).__name__}), cache conservé", file=sys.stderr)
-    return {name: pd.read_parquet(path) for name, path in FILES.items()}
+    return raw
 
 
 def parse_asof(text: str | None) -> pd.Timestamp:
@@ -255,11 +281,11 @@ def parse_asof(text: str | None) -> pd.Timestamp:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="python -m src.daily_sheet", description="Fiche inflation du matin.")
     ap.add_argument("--asof", type=parse_asof, default=None, help="AAAA-MM-JJ (fin du jour) ou AAAA-MM-JJTHH:MM, Paris")
-    ap.add_argument("--refresh", action="store_true", help="retélécharge les sources")
+    ap.add_argument("--refresh", action="store_true", help="actualise les sources sauf celles de la BCE déjà à jour")
     a = ap.parse_args(argv)
     asof = a.asof or parse_asof(None)
     try:
-        t = sheet(asof, load_raw(a.refresh))
+        t = sheet(asof, load_raw(asof, refresh=a.refresh))
     except (RuntimeError, ValueError) as e:
         print(f"erreur : {e}", file=sys.stderr)
         return 1

@@ -194,7 +194,7 @@ def test_a_hole_in_the_fixings_is_an_error(asof, last, tmp_path, monkeypatch, ca
     path = copy_without(",2025-06,2015=100,", tmp_path / "f.csv")
     with pytest.raises(ValueError, match="2025-06"):
         D.sheet(D.parse_asof(asof), make_raw(last), path)
-    monkeypatch.setattr(D, "load_raw", lambda refresh: make_raw(last))
+    monkeypatch.setattr(D, "load_raw", lambda asof, refresh: make_raw(last))
     monkeypatch.setattr(D.sheet, "__defaults__", (path, D.CALENDAR))
     assert D.main(["--asof", asof]) == 1
     out = capsys.readouterr()
@@ -264,7 +264,7 @@ def test_ecb_rows_in_any_order(raw, fixings, fiche):
 
 def test_no_common_ecb_day_is_printed_empty(raw, monkeypatch, capsys):
     none = {**raw, "ecb_sv": raw["ecb_sv"].assign(date=pd.Timestamp("2020-01-02")).head(1)}
-    monkeypatch.setattr(D, "load_raw", lambda refresh: none)
+    monkeypatch.setattr(D, "load_raw", lambda asof, refresh: none)
     assert D.main(["--asof", "2026-12-22T08:00"]) == 0
     assert "vide : aucune date commune" in capsys.readouterr().out
 
@@ -291,7 +291,7 @@ def test_unreachable_source_keeps_its_cache(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(B, "_get", down)
     monkeypatch.setattr(D, "FILES", {"estr": tmp_path / "estr.parquet"})
     with pytest.raises(RuntimeError, match="ni cache"):
-        D.load_raw()
+        D.load_raw(MORNING)
     pd.DataFrame({"date": [pd.Timestamp("2026-12-21")], "value": [2.4]}).to_parquet(tmp_path / "estr.parquet")
-    assert len(D.load_raw(refresh=True)["estr"]) == 1
+    assert len(D.load_raw(D.parse_asof("2026-12-23T13:15"), refresh=True)["estr"]) == 1
     assert "cache conservé" in capsys.readouterr().err
