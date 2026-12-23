@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Reconstruit data/ puis reports/ dans l'ordre du README ; écrit aussi les rapports de travail dans data/work/.
 # Usage : scripts/reproduce.sh [--from ÉTAPE]   (étapes : voir STEPS)
+# Les cinq futures figés doivent déjà être dans data/raw/market/ (README, « Reproduire »).
 # Réseau et FRED_API_KEY (.env) requis pour les étapes de fetch ; `--from panel` repart des données en cache.
 set -euo pipefail
 cd "$(dirname "$0")/.."
