@@ -295,3 +295,78 @@ def test_unreachable_source_keeps_its_cache(tmp_path, monkeypatch, capsys):
     pd.DataFrame({"date": [pd.Timestamp("2026-12-21")], "value": [2.4]}).to_parquet(tmp_path / "estr.parquet")
     assert len(D.load_raw(asof=D.parse_asof("2026-12-23T13:15"), refresh=True)["estr"]) == 1
     assert "cache conservé" in capsys.readouterr().err
+
+
+NOV, OCT = pd.Timestamp("2026-11-01"), pd.Timestamp("2026-10-01")
+
+
+@pytest.mark.parametrize("published, day, month", [
+    ("2026-12-17T10:00:00Z", "2026-12-16", OCT),
+    ("2026-12-17T10:00:00Z", "2026-12-17", OCT),  # jour de parution : prix relevé à une heure inconnue
+    ("2026-12-17T10:00:00Z", "2026-12-18", NOV),
+    ("2026-12-18T10:00:00Z", "2026-12-18", OCT),
+    ("2026-12-18T10:00:00Z", "2026-12-21", NOV),  # week-end entre les deux
+    ("2026-12-24T10:00:00Z", "2026-12-24", OCT),
+    ("2026-12-24T10:00:00Z", "2026-12-28", NOV),  # Noël puis week-end
+    ("", "2026-12-31", OCT),  # sans date : 1er de m+2
+    ("", "2027-01-04", NOV),
+    ("2026-12-17T10:00:00Z", "2027-01-04", NOV),  # les deux règles se rejoignent
+    ("2027-01-05T10:00:00Z", "2027-01-05", OCT),  # parution après le 1er de m+2 : pas d'avance non plus
+    ("2027-01-05T10:00:00Z", "2027-01-06", NOV),
+])
+def test_a_fixing_counts_from_the_target_day_after_its_release(published, day, month, tmp_path):
+    path = write_fixings(tmp_path / "f.csv")
+    path.write_text(path.read_text().replace("2026-12-18T10:00:00Z", published))
+    origin = D.published_fixings(D.parse_asof("2027-01-07"), path)[1]
+    assert D.known_month(pd.Timestamp(day), origin) == month
+
+
+def test_a_missing_fixing_stays_the_expected_month(tmp_path):
+    origin = D.published_fixings(MORNING, write_fixings(tmp_path / "f.csv", drop=("2026-10", "2026-11")))[1]
+    assert D.known_month(pd.Timestamp("2026-12-21"), origin) == OCT
+
+
+def bump_november(path, factor=1.01):
+    """Novembre hors du profil saisonnier : les deux règles donnent des niveaux différents."""
+    lines = path.read_text().splitlines()
+    for k, x in enumerate(lines):
+        c = x.split(",")
+        if c[1] == "2026-11":
+            lines[k] = ",".join([*c[:3], f"{float(c[3]) * factor:.10f}", *c[4:]])
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_levels_use_the_new_fixing_and_the_signal_does_not(raw, fixings, fiche, tmp_path):
+    t = D.sheet(MORNING, raw, bump_november(write_fixings(tmp_path / "f.csv")))
+    moved = ~np.isclose(t["valeur"], fiche["valeur"], rtol=0, atol=1e-9)
+    levels = t["element"].str.contains("DE000|courbe ajustée 10 ans$|pilier") & t["bloc"].isin(["points morts", "saisonnalité"])
+    assert moved[levels].all()
+    assert not moved[t["element"].str.contains("nominal BCE")].any()  # prix du vendredi 18, jour de la parution
+    assert "jusqu'à 2026-11" in row(t, "facteur de décembre")["mention"]
+    pd.testing.assert_series_equal(t["z"], fiche["z"])
+    pd.testing.assert_series_equal(t["signal"], fiche["signal"])
+
+
+def test_pillars_keep_their_base_month_when_the_last_fixing_is_newer(raw, fixings, tmp_path):
+    fix, origin = D.published_fixings(MORNING, fixings)
+    cp = pd.DataFrame({"date": [pd.Timestamp("2026-12-21")], **{p: [2.0] for p in D.Z.PILLARS}, "lo": [3.0], "hi": [20.0]})
+    # Profil saisonnier parfait : un mois de plus ne change ni la saisonnalité, ni les indices, ni le portage.
+    new = D.Z.build(cp, fix, known=lambda d: D.known_month(d, origin))
+    pd.testing.assert_frame_equal(new, D.Z.build(cp, fix), rtol=1e-9)
+
+
+def test_the_two_rules_are_mentioned_only_when_they_differ(fiche, fixings):
+    said = fiche["mention"].str.contains("z et signal")
+    assert list(fiche.loc[said, "element"]) == ["dernier HICPxT définitif, 2026-11"]
+    assert "2026-11" in fiche.loc[said, "mention"].iloc[0] and "2026-10" in fiche.loc[said, "mention"].iloc[0]
+    for asof, last in (("2026-12-18T10:30", "2026-12-17"), ("2026-12-18T12:00", "2026-12-17"), ("2027-01-06T08:00", "2027-01-05")):
+        t = D.sheet(D.parse_asof(asof), make_raw(last), fixings)
+        assert not t["mention"].str.contains("z et signal").any(), asof
+
+
+def test_before_eleven_on_the_release_day_the_fixing_is_unknown(tmp_path):
+    asof, data = D.parse_asof("2026-12-18T10:59"), make_raw("2026-12-17")
+    t = D.sheet(asof, data, write_fixings(tmp_path / "a.csv"))
+    assert "2026-10" in row(t, "dernier HICPxT")["element"]
+    pd.testing.assert_frame_equal(D.sheet(asof, data, bump_november(write_fixings(tmp_path / "b.csv"), 5)), t)
