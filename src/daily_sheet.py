@@ -235,9 +235,9 @@ def _fetch_estr() -> pd.DataFrame:
     return rates
 
 
-def load_raw(asof: pd.Timestamp, refresh: bool = False) -> dict[str, pd.DataFrame]:
+def load_raw(refresh: bool = False, asof: pd.Timestamp | None = None) -> dict[str, pd.DataFrame]:
     """Avec refresh, télécharger les sources Bundesbank et les sources BCE en retard à asof."""
-    asof = asof.tz_convert(PARIS)
+    asof = parse_asof(None) if asof is None else asof.tz_convert(PARIS)
     fetchers = {"linkers": B._fetch_linkers, "bbk_sv": B._fetch_bbk_sv, "ecb_sv": B._fetch_ecb_sv, "estr": _fetch_estr}
     raw = {}
     for name, path in FILES.items():
@@ -285,7 +285,7 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     asof = a.asof or parse_asof(None)
     try:
-        t = sheet(asof, load_raw(asof, refresh=a.refresh))
+        t = sheet(asof, load_raw(refresh=a.refresh, asof=asof))
     except (RuntimeError, ValueError) as e:
         print(f"erreur : {e}", file=sys.stderr)
         return 1

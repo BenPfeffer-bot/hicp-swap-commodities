@@ -142,15 +142,15 @@ def test_invalid_estr_download_preserves_cache_then_recovers(estr_cache, monkeyp
         Mock(text=header + "2026-12-21,2.4\n2026-12-22,2.4\n2026-12-23,\n"),
     ])
     monkeypatch.setattr(B, "_get", get)
-    first = D.load_raw(D.parse_asof("2026-12-23T13:15"), refresh=True)
+    first = D.load_raw(asof=D.parse_asof("2026-12-23T13:15"), refresh=True)
     pd.testing.assert_frame_equal(first["estr"], old)
     assert estr_cache.read_bytes() == before
     assert "estr : téléchargement échoué (RuntimeError), cache conservé" in capsys.readouterr().err
     expected = frame("2026-12-21", "2026-12-22")
-    second = D.load_raw(D.parse_asof("2026-12-23T18:15"), refresh=True)
+    second = D.load_raw(asof=D.parse_asof("2026-12-23T18:15"), refresh=True)
     pd.testing.assert_frame_equal(second["estr"], expected)
     pd.testing.assert_frame_equal(pd.read_parquet(estr_cache), expected)
-    D.load_raw(D.parse_asof("2026-12-23T21:15"), refresh=True)
+    D.load_raw(asof=D.parse_asof("2026-12-23T21:15"), refresh=True)
     assert get.call_count == 2
 
 
@@ -159,7 +159,7 @@ def test_refresh_replaces_invalid_estr_cache_even_when_current(estr_cache, monke
     pd.DataFrame({"date": pd.Timestamp("2026-12-22"), "value": values}).to_parquet(estr_cache)
     get = Mock(return_value=Mock(text="TIME_PERIOD,OBS_VALUE\n2026-12-22,2.4\n"))
     monkeypatch.setattr(B, "_get", get)
-    result = D.load_raw(D.parse_asof("2026-12-23T13:15"), refresh=True)
+    result = D.load_raw(asof=D.parse_asof("2026-12-23T13:15"), refresh=True)
     get.assert_called_once()
     pd.testing.assert_frame_equal(result["estr"], frame("2026-12-22"))
     pd.testing.assert_frame_equal(pd.read_parquet(estr_cache), frame("2026-12-22"))
@@ -169,4 +169,21 @@ def test_invalid_estr_cache_is_not_a_fallback(estr_cache, monkeypatch):
     frame("2026-12-22").assign(value=float("inf")).to_parquet(estr_cache)
     monkeypatch.setattr(B, "_get", Mock(side_effect=requests.ReadTimeout))
     with pytest.raises(RuntimeError, match="ni cache"):
-        D.load_raw(D.parse_asof("2026-12-23T13:15"), refresh=True)
+        D.load_raw(asof=D.parse_asof("2026-12-23T13:15"), refresh=True)
+
+
+@pytest.mark.parametrize("hour, calls", [("07:15", 0), ("13:15", 1)])
+def test_load_raw_without_asof_uses_current_paris_time(tmp_path, monkeypatch, hour, calls):
+    now = D.parse_asof(f"2026-12-23T{hour}")
+    monkeypatch.setattr(D, "parse_asof", Mock(return_value=now))
+    path = tmp_path / "ecb.parquet"
+    cached = frame("2026-12-21")
+    cached.to_parquet(path)
+    monkeypatch.setattr(D, "FILES", {"ecb_sv": path})
+    fetch = Mock(return_value=frame("2026-12-22"))
+    monkeypatch.setattr(B, "_fetch_ecb_sv", fetch)
+    pd.testing.assert_frame_equal(D.load_raw()["ecb_sv"], cached)
+    fetch.assert_not_called()
+    refreshed = D.load_raw(refresh=True)["ecb_sv"]
+    assert fetch.call_count == calls
+    pd.testing.assert_frame_equal(refreshed, fetch.return_value if calls else cached)
