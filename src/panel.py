@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 from dateutil.easter import easter
 
+from src.data_market import ROLL_SERIES, frozen_missing
 from src.schema import PANEL, check_frame
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,7 +86,10 @@ def next_target_day(dates: pd.Series, cal: pd.DatetimeIndex) -> pd.Series:
 # Chargement (tronqué à end)
 # ---------------------------------------------------------------------------
 def _load_price(name: str, end: pd.Timestamp) -> pd.Series:
-    df = pd.read_parquet(MKT_DIR / f"{name}.parquet")
+    path = MKT_DIR / f"{name}.parquet"
+    if name in ROLL_SERIES and not path.exists():
+        raise frozen_missing(path)
+    df = pd.read_parquet(path)
     df["date"] = pd.to_datetime(df["date"]).dt.as_unit("ns")
     s = df.loc[df["date"] <= end].groupby("date")["value"].last().sort_index()
     return s.astype(float)

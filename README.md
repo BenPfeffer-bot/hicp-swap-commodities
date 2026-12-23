@@ -28,7 +28,9 @@ scripts/reproduce.sh --from panel # repart des données déjà en cache
 
 Le script s'arrête à la première erreur. Les étapes et leurs commandes sont listées dans `scripts/reproduce.sh`. Sans `data/`, `uv run pytest -q` saute les tests qui lisent les sorties du pipeline (marqueur `data`) ; `-m "not slow"` écarte ceux qui reconstruisent le panel.
 
-Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se retéléchargent depuis FRED, la BCE, Eurostat, la Bundesbank et Yahoo Finance, chacun sous ses propres conditions d'utilisation.
+Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se retéléchargent depuis FRED, la BCE, Eurostat et la Bundesbank, chacun sous ses propres conditions d'utilisation, sauf cinq séries figées.
+
+**Séries figées** : les futures Brent, TTF, blé, cuivre et or (`brent_futures`, `ttf`, `wheat`, `copper`, `gold`) viennent de Yahoo Finance, dont les conditions interdisent la collecte automatique. Depuis le 2026-12-23, le projet ne les télécharge plus : l'étude garde les fichiers déjà collectés, arrêtés au 2026-11-27, et ils ne sont pas redistribués. Un clone neuf ne peut donc pas refaire le panel ni les statistiques à l'identique : `scripts/reproduce.sh` télécharge les autres séries de marché, puis s'arrête en nommant les fichiers absents. Pour aller plus loin, il faut fournir ses propres fichiers `data/raw/market/<série>.parquet` (colonnes `date, series, value, source`) ; les chiffres pourront différer de ceux publiés. Le point mort, lui, se reconstruit sans ces séries : `scripts/reproduce.sh --from macro` le construit, puis s'arrête à l'étape `panel`.
 
 `breakeven build` écrit aussi `data/snapshots/breakeven_observations.csv`, le `be_zc` en table longue d'observations (colonnes `series_id, ref_period, value, available_at` d'`inflation_model.observations`, plus `source_key`, `vintage` = date du dernier fetch, `sha256` des entrées brutes), et son entrée dans `data/snapshots/SOURCES.toml` (commit, sha256 du CSV). `available_at` est en UTC avec fuseau, comme dans `inflation_model`, dont le lecteur prend ce CSV tel quel. Un repo voisin recopie le CSV et vérifie ce sha256.
 

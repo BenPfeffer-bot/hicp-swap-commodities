@@ -1,6 +1,7 @@
 """Téléchargement journalier des commodités et séries de marché (spec L2).
 
-Sources : FRED (API JSON), Yahoo Finance (yfinance), ECB Data Portal (SDMX CSV).
+Sources : FRED (API JSON), ECB Data Portal (SDMX CSV). Les cinq futures venus de Yahoo Finance sont figés :
+leurs fichiers locaux sont lus, jamais téléchargés (`docs/assumptions.md`, « Commodités et marché »).
 Chaque série est mise en cache dans ``data/raw/market/<key>.parquet`` au format long
 ``date, series, value, source``. Une série déjà en cache n'est pas re-téléchargée.
 
@@ -43,7 +44,7 @@ REQUEST_TIMEOUT = 60
 @dataclass(frozen=True)
 class Series:
     key: str          # nom du fichier et valeur de la colonne `series`
-    source: str       # "fred" | "yahoo" | "ecb"
+    source: str       # "fred" | "yahoo" (figée, plus de téléchargement) | "ecb"
     ident: str        # identifiant chez la source
     commodity: str    # commodité couverte (ou "fx", "us_be", "fallback")
     freq: str         # "d" journalier | "m" mensuel
@@ -109,27 +110,6 @@ def fetch_fred(s: Series, api_key: str) -> pd.DataFrame:
     return _clean(df[["date", "value"]], s, f"FRED:{s.ident}")
 
 
-def fetch_yahoo(s: Series) -> pd.DataFrame:
-    import yfinance as yf
-
-    raw = yf.download(
-        s.ident,
-        start=START,
-        auto_adjust=False,
-        progress=False,
-        multi_level_index=True,
-    )
-    if raw is None or raw.empty:
-        return pd.DataFrame(columns=["date", "series", "value", "source"])
-    if isinstance(raw.columns, pd.MultiIndex):
-        close = raw["Close"][s.ident]
-    else:
-        close = raw["Close"]
-    df = pd.DataFrame({"date": pd.to_datetime(close.index), "value": close.to_numpy(dtype=float)})
-    df["date"] = df["date"].dt.tz_localize(None) if df["date"].dt.tz is not None else df["date"]
-    return _clean(df, s, f"Yahoo:{s.ident}")
-
-
 def fetch_ecb(s: Series) -> pd.DataFrame:
     resp = requests.get(
         ECB_URL.format(key=s.ident),
@@ -149,6 +129,11 @@ def cache_path(s: Series) -> Path:
     return RAW_DIR / f"{s.key}.parquet"
 
 
+def frozen_missing(path: Path) -> FileNotFoundError:
+    return FileNotFoundError(f"{path.stem} : fichier {path} absent ; cette série Yahoo est figée et n'est plus "
+                             "téléchargée (voir README, « Reproduire »)")
+
+
 def fetch_all() -> None:
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     api_key = None
@@ -156,7 +141,8 @@ def fetch_all() -> None:
     for s in SERIES:
         path = cache_path(s)
         if path.exists():
-            print(f"{s.key}: cache hit ({path.name})")
+            frozen = " ; série figée, non rafraîchie" if s.source == "yahoo" else ""
+            print(f"{s.key}: cache hit ({path.name}){frozen}")
             continue
         try:
             if s.source == "fred":
@@ -164,7 +150,7 @@ def fetch_all() -> None:
                     api_key = _fred_key()
                 df = fetch_fred(s, api_key)
             elif s.source == "yahoo":
-                df = fetch_yahoo(s)
+                raise frozen_missing(path)
             elif s.source == "ecb":
                 df = fetch_ecb(s)
             else:
@@ -190,6 +176,8 @@ def load_all() -> pd.DataFrame:
         path = cache_path(s)
         if path.exists():
             frames.append(pd.read_parquet(path))
+        elif s.source == "yahoo":
+            raise frozen_missing(path)
     if not frames:
         raise FileNotFoundError("aucun parquet dans data/raw/market/ — lancer `fetch` d'abord")
     return pd.concat(frames, ignore_index=True)

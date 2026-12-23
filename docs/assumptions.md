@@ -6,6 +6,7 @@
 ## Commodités et marché
 - Brent de référence = `DCOILBRENTEU` (Dated Brent EIA, sans roll). `BZ=F` sert seulement de contrôle : corrélation des rendements log 0,76 en journalier, 0,91 en hebdo, 0,96 en mensuel (vérifié le 2026-11-29). L'écart journalier vient du roll et de l'heure d'évaluation, pas d'un décalage de dates.
 - `TTF=F`, `ZW=F`, `HG=F`, `GC=F` sont des contrats continus Yahoo non ajustés du roll : les jours de roll créent des sauts. Les analyses journalières doivent les traiter (exclusion ou winsorisation) et les comparer aux résultats en hebdo.
+- Ces cinq futures (`BZ=F` compris) viennent de Yahoo Finance, dont les conditions interdisent la collecte automatique. Décision du 2026-12-23 : garder les fichiers déjà collectés, figés au 2026-11-27, et supprimer le téléchargement. `data_market fetch` ne les modifie pas ; un fichier absent est une erreur. Aucune source de remplacement : après cette date, le panel n'a plus de valeur pour ces séries (au-delà du report de 3 jours ouvrés), alors que le Brent spot, le WTI et l'EURUSD continuent. Refaire l'étude demande donc ces fichiers, non redistribués, ou des séries équivalentes, avec des chiffres qui pourront différer.
 - WTI négatif en avril 2020 : valeur réelle, conservée.
 - Le TTF quotidien ne commence que le 2017-10-23 : toute analyse qui inclut le gaz démarre à cette date au plus tôt.
 
