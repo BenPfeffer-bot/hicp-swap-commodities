@@ -1,5 +1,7 @@
 # Event study : Δbe autour des publications vs surprise_z
 
+> **À recalculer (2026-12-23).** Chiffres d'avant la correction de la courbe nominale Bundesbank, un taux annuel lu comme continu : point mort trop haut de z − ln(1+z), soit, en médiane annuelle, moins de 0,3 bp de 2015 à 2021 et 2,4 à 5 bp depuis 2023. Les données de marché, macro et FRED nécessaires manquaient pour les refaire. Le Δ de cette erreur est petit (10y : σ 0,08 bp par jour, 0,18 par semaine, contre 3,2 et 7,0 pour le point mort), mais l'effet sur ces résultats n'a pas été mesuré. Détail : `docs/assumptions.md`, « Point mort (breakeven) ».
+
 Par indicateur : Δbe sur [−1,+1] = be(t+1) − be(t−2) en bp (t = 1er jour TARGET ≥ release_date), régressé sur `surprise_z` avec erreurs Newey-West (1 lag). Recoupement hebdo : Δbe de la semaine W-FRI contenant la publication. β en bp de point mort par écart-type de surprise. EMD 80 % = effet minimal détectable (5 % bilatéral, puissance 80 %) ≈ 2,8 × se. Fenêtre fixée ex ante, non modifiée a posteriori.
 
 **Avertissement flashs** : pour les flashs HICP (EA et nationaux), `actual` = valeur finale (le flash n'est pas archivé publiquement) et la date est reconstruite par règle (±1-2 jours ouvrés) : la surprise flash est une variable mesurée avec erreur, et le β est biaisé vers 0. Résultats donnés à part.

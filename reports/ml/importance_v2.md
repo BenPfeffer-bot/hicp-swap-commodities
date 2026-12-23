@@ -1,6 +1,8 @@
 <!-- target=be_10y mlag=1 -->
 # Interprétation v2 — cible `be_10y` (market_lag=1)
 
+> **À recalculer (2026-12-23).** Chiffres d'avant la correction de la courbe nominale Bundesbank, un taux annuel lu comme continu : point mort trop haut de z − ln(1+z), soit, en médiane annuelle, moins de 0,3 bp de 2015 à 2021 et 2,4 à 5 bp depuis 2023. Les données de marché, macro et FRED nécessaires manquaient pour les refaire. Le Δ de cette erreur est petit (10y : σ 0,08 bp par jour, 0,18 par semaine, contre 3,2 et 7,0 pour le point mort), mais l'effet sur ces résultats n'a pas été mesuré. Détail : `docs/assumptions.md`, « Point mort (breakeven) ».
+
 Panel : panel.parquet modifié 2026-11-30 21:38, 2015-01-02 → 2026-11-27, 90 col..
 
 ## Vitesse de correction (ECM)

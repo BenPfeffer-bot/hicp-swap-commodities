@@ -24,11 +24,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import requests
 from dotenv import load_dotenv
 
+from src import breakeven as B
 from src.schema import CONTROLS, check_frame
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,21 +90,13 @@ def fetch_fred(c: Ctrl, key: str) -> pd.DataFrame:
     return df[["date", "value"]].reset_index(drop=True)
 
 
-def svensson(p: np.ndarray, m: float) -> np.ndarray:
-    """Taux zéro-coupon continu (%) ; p = colonnes (B0, B1, B2, B3, T1, T2), m en années."""
-    b0, b1, b2, b3, t1, t2 = (p[:, i] for i in range(6))
-    a, b = m / t1, m / t2
-    fa, fb = (1 - np.exp(-a)) / a, (1 - np.exp(-b)) / b
-    return b0 + b1 * fa + b2 * (fa - np.exp(-a)) + b3 * (fb - np.exp(-b))
-
-
 def nominal_de() -> pd.DataFrame:
     sv = pd.read_parquet(NOMINAL).sort_values("date").drop_duplicates("date", keep="last")
     sv["date"] = pd.to_datetime(sv["date"])
-    p = sv[["B0", "B1", "B2", "B3", "T1", "T2"]].to_numpy(float)
+    p = sv[["B0", "B1", "B2", "B3", "T1", "T2"]].to_numpy(float).T
     rows = []
     for key, m in NOMINAL_TENORS.items():
-        rows.append(pd.DataFrame({"date": sv["date"].values, "series": key, "value": svensson(p, m),
+        rows.append(pd.DataFrame({"date": sv["date"].values, "series": key, "value": B.bbk_zero(p, m),
                                   "unit": "%", "source": "Bundesbank Svensson (zéro-coupon continu)",
                                   "after_bbk": False}))
     out = pd.concat(rows, ignore_index=True)

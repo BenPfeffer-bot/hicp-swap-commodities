@@ -96,6 +96,14 @@ def test_panel_has_controls(panel):
         assert panel[c].notna().mean() > 0.9, c
 
 
+def test_nominal_de_is_continuous(tmp_path, monkeypatch):
+    """La Bundesbank publie un taux annuel : 3 % annuel vaut ln(1,03) en continu."""
+    sv = pd.DataFrame({"date": [pd.Timestamp("2026-12-21")], "B0": 3.0, "B1": 0.0, "B2": 0.0, "B3": 0.0, "T1": 1.0, "T2": 2.0})
+    sv.to_parquet(tmp_path / "sv.parquet")
+    monkeypatch.setattr(C, "NOMINAL", tmp_path / "sv.parquet")
+    assert C.nominal_de()["value"].tolist() == pytest.approx([100 * np.log(1.03)] * 2, abs=1e-12)
+
+
 def test_fetch_reports_conflicting_duplicates(tmp_path, monkeypatch, capsys):
     """Même (series, date) avec deux valeurs : on garde la dernière, mais on le signale."""
     d = pd.Timestamp("2020-01-02")

@@ -452,12 +452,20 @@ def cmd_fetch(refresh: bool = False) -> int:
 
 # ---------------------------------------------------------------- maths obligataires
 def svensson(p: np.ndarray, m: np.ndarray) -> np.ndarray:
-    """Taux zéro-coupon continu (%) de Svensson ; p = (B0,B1,B2,B3,T1,T2), m en années."""
+    """Taux zéro-coupon (%) de Svensson ; p = (B0,B1,B2,B3,T1,T2), m en années.
+
+    Continu avec les paramètres de la BCE, annuel avec ceux de la Bundesbank : lire ceux-ci par `bbk_zero`."""
     b0, b1, b2, b3, t1, t2 = p
     m = np.maximum(np.asarray(m, dtype=float), 1e-6)
     a, b = m / t1, m / t2
     fa, fb = (1 - np.exp(-a)) / a, (1 - np.exp(-b)) / b
     return b0 + b1 * fa + b2 * (fa - np.exp(-a)) + b3 * (fb - np.exp(-b))
+
+
+def bbk_zero(p: np.ndarray, m: np.ndarray) -> np.ndarray:
+    """Taux zéro-coupon continu (%) de la courbe Bundesbank, publiée en taux annuel : δ(m) = (1 + z)^−m
+    (Schich, Discussion Paper 4/97 de la Bundesbank, note 3, équations 6 et 22)."""
+    return 100 * np.log1p(svensson(p, m) / 100)
 
 
 # jusqu'à l'échéance la plus lointaine, plus une année de marge de règlement
@@ -508,17 +516,17 @@ def ytm(cf: np.ndarray, frac: float, dirty: float) -> float:
     return 100 * brentq(f, -0.5, 0.5)
 
 
-def spread_to_nominal(isin: str, settle: pd.Timestamp, clean: float, sv: np.ndarray, trade: pd.Timestamp) -> float:
+def spread_to_nominal(isin: str, settle: pd.Timestamp, clean: float, zero, sv: np.ndarray, trade: pd.Timestamp) -> float:
     """Point mort continu b (%) tel que prix réel sale = Σ CF_k exp(-(z_n(t_k) - b) t_k).
 
-    z_n = courbe nominale ZC continue (Svensson) lue à la date de négociation, maturités
-    mesurées depuis la négociation (décalage de 2-3 jours de règlement négligeable).
+    z_n = zero(sv, ·) : courbe nominale ZC continue (`bbk_zero` pour la Bundesbank, `svensson` pour la
+    BCE) lue à la date de négociation, maturités mesurées depuis la négociation (décalage de 2-3 jours de règlement négligeable).
     Hypothèse : point mort plat sur la vie du titre (un seul paramètre par titre).
     """
     from scipy.optimize import brentq
     t, cf, ai, _ = _bond_cf(isin, settle)
     t_tr = t + (settle - trade).days / 365.25
-    zn = svensson(sv, t_tr) / 100
+    zn = zero(sv, t_tr) / 100
     f = lambda b: (cf * np.exp(-(zn - b) * t)).sum() - (clean + ai)  # noqa: E731
     return 100 * brentq(f, -0.2, 0.3)
 
@@ -653,8 +661,8 @@ def bond_level(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
         s = _settle(d)
         if (mat - s).days < MIN_SETTLED_DAYS:  # < 6 mois : rendement réel instable, exclu
             continue
-        b_raw = spread_to_nominal(isin, s, r.KCP, bbk.loc[d].to_numpy(), d)
-        b_ecb = spread_to_nominal(isin, s, r.KCP, ecb.loc[d].to_numpy(), d) if d in ecb.index else np.nan
+        b_raw = spread_to_nominal(isin, s, r.KCP, bbk_zero, bbk.loc[d].to_numpy(), d)
+        b_ecb = spread_to_nominal(isin, s, r.KCP, svensson, ecb.loc[d].to_numpy(), d) if d in ecb.index else np.nan
         L = last_known_month(d)
         if L not in lns_cache:
             lns_cache[L] = seasonal_logs(hicp, L)
@@ -1080,7 +1088,7 @@ def ns_breakeven(fits: pd.DataFrame, bbk: pd.DataFrame, ecb: pd.DataFrame, dates
                 if usable:
                     lam2 = None if r["model"] == "NS" else r["lam2"]
                     zr = float(ns_zero(r["beta"], T - r["lag_y"], r["lam"], lam2)[0])
-                    zn = float(svensson(bbk.loc[d].to_numpy(), np.array([T]))[0])
+                    zn = float(bbk_zero(bbk.loc[d].to_numpy(), np.array([T]))[0])
                     rec["be_ns"] = float(np.expm1((zn - zr) / 100) * 100)
                     if d in ecb.index:
                         ze = float(svensson(ecb.loc[d].to_numpy(), np.array([T]))[0])
@@ -1164,18 +1172,18 @@ def timing_diagnostic(raw: dict[str, pd.DataFrame], since: str = "2021-03-01") -
     lk = raw["linkers"]
     ren = lk[lk["item"] == "REN"].pivot_table(index="date", columns="isin", values="value")
 
-    def z(curve, T):
-        return pd.Series(svensson(curve.to_numpy().T, T), index=curve.index)
+    def z(zero, curve, T):
+        return pd.Series(zero(curve.to_numpy().T, T), index=curve.index)
 
     def lags(a, b):
         j = pd.concat([a, b], axis=1, keys=["a", "b"]).dropna().loc[since:].diff()
         return {k: float(j["a"].corr(j["b"].shift(k))) for k in (-1, 0, 1)}
 
-    out = {"nominal BBK 10y vs nominal BCE 10y": lags(z(bbk, 10.0), z(ecb, 10.0))}
+    out = {"nominal BBK 10y vs nominal BCE 10y": lags(z(bbk_zero, bbk, 10.0), z(svensson, ecb, 10.0))}
     for isin in ("DE0001030583", "DE0001030575"):
         T = round((pd.Timestamp(BONDS[isin]["maturity"]) - pd.Timestamp("2024-01-01")).days / 365.25)
-        out[f"réel {BONDS[isin]['maturity'][:4]} vs nominal BBK {T}y"] = lags(ren[isin], z(bbk, float(T)))
-        out[f"réel {BONDS[isin]['maturity'][:4]} vs nominal BCE {T}y"] = lags(ren[isin], z(ecb, float(T)))
+        out[f"réel {BONDS[isin]['maturity'][:4]} vs nominal BBK {T}y"] = lags(ren[isin], z(bbk_zero, bbk, float(T)))
+        out[f"réel {BONDS[isin]['maturity'][:4]} vs nominal BCE {T}y"] = lags(ren[isin], z(svensson, ecb, float(T)))
     return out
 
 
@@ -1333,7 +1341,7 @@ def cmd_diagnose_ns() -> int:
               "2. L'autocorrélation des Δ`be_zc` est ≈ 0 : on ne détecte pas de bruit de mesure iid dans `be_zc`. Il n'y a "
               "donc pas de bruit de courbe réelle à filtrer.",
               "3. La corrélation de 0,5 avec le contrôle vient du **décalage d'horaire** entre la courbe BCE et les prix "
-              "Bundesbank (section Synchronisation). Elle monte à 0,69-0,70 sur 2 jours et à 0,84 en hebdo, pour les deux "
+              "Bundesbank (section Synchronisation). Elle monte à 0,70-0,71 sur 2 jours et à 0,84 en hebdo, pour les deux "
               "méthodes. Le critère « corr Δ jour vs BCE » ne mesure donc pas le bruit du point mort.",
               "",
               "Recommandation : garder `be_zc` comme cible principale et utiliser `be_ns` comme robustesse (point de "

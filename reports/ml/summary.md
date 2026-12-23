@@ -1,5 +1,7 @@
 # Synthèse L6 — prévision de Δbe_10y (point mort DE 10y)
 
+> **À recalculer (2026-12-23).** Chiffres d'avant la correction de la courbe nominale Bundesbank, un taux annuel lu comme continu : point mort trop haut de z − ln(1+z), soit, en médiane annuelle, moins de 0,3 bp de 2015 à 2021 et 2,4 à 5 bp depuis 2023. Les données de marché, macro et FRED nécessaires manquaient pour les refaire. Le Δ de cette erreur est petit (10y : σ 0,08 bp par jour, 0,18 par semaine, contre 3,2 et 7,0 pour le point mort), mais l'effet sur ces résultats n'a pas été mesuré. Détail : `docs/assumptions.md`, « Point mort (breakeven) ». Vaut aussi pour les figures et les fichiers CSV et JSON de ce dossier.
+
 Hold-out 2024-11-28 → 2026-11-26 (2 dernières années, jamais vu pendant le tuning), walk-forward à fenêtre croissante, réestimation mensuelle, train ≤ 1re date du bloc − h − 1. Hyperparamètres choisis par TimeSeriesSplit (5 plis, gap = h) avant le hold-out. GBM : lightgbm. DM : perte quadratique vs RW, variance HAC Bartlett h−1 retards, correction HLN.
 
 | model | horizon | rmse | mae | hit_rate | dm_stat | dm_pvalue | r2_oos_vs_rw | n_test |

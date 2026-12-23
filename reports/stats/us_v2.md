@@ -1,5 +1,7 @@
 # (a) Réplication US : Δ point mort US ~ Δlog Brent / WTI
 
+> **À recalculer (2026-12-23).** Chiffres d'avant la correction de la courbe nominale Bundesbank, un taux annuel lu comme continu : point mort trop haut de z − ln(1+z), soit, en médiane annuelle, moins de 0,3 bp de 2015 à 2021 et 2,4 à 5 bp depuis 2023. Les données de marché, macro et FRED nécessaires manquaient pour les refaire. Le Δ de cette erreur est petit (10y : σ 0,08 bp par jour, 0,18 par semaine, contre 3,2 et 7,0 pour le point mort), mais l'effet sur ces résultats n'a pas été mesuré. Détail : `docs/assumptions.md`, « Point mort (breakeven) ».
+
 ΔT5YIE, ΔT10YIE (FRED, bp, jours de cotation US) ~ Δlog prix (%) ; Brent = `DCOILBRENTEU` (forward-fill ≤ 3 jours sur le calendrier US), WTI = `DCOILWTICO`. Régressions univariées, NW 5 lags (jour) / 4 (hebdo W-FRI). Les lignes euro reprennent la même spécification (Brent seul) sur le panel TARGET. Le WTI et les points morts US clôturent tous deux à New York : pas de problème d'horaire côté US.
 
 | fréq. | échantillon | cible | prix | spéc. | n | β | R² |
