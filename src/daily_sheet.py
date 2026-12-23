@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -57,7 +58,7 @@ def note(*parts: str) -> str:
 
 
 def published_fixings(asof: pd.Timestamp, path: Path = Z.FIXINGS) -> tuple[pd.Series, pd.DataFrame]:
-    """(fixings parus à asof sur une seule base, leur ligne d'origine : base, value, at).
+    """(fixings parus à asof sur une seule base, leur ligne d'origine : base, value, at, usable = 1er jour de prix qui les compte).
     Avant le premier fixing 2026, la base 2015 d'origine ; ensuite le raccord de `zc_curve.load_fixings`.
     ValueError si un mois manque entre le premier et le dernier paru : la copie est abîmée.
     Sans `published_on`, un mois m est réputé paru le 1er de m+2, comme dans `breakeven.last_known_month`."""
@@ -67,7 +68,10 @@ def published_fixings(asof: pd.Timestamp, path: Path = Z.FIXINGS) -> tuple[pd.Se
     f = f[(f["base"] == "2025=100") == (f["month"] >= Z.REBASE_MONTH)].set_index("month").sort_index()
     rule = pd.Series(f.index + pd.DateOffset(months=2), index=f.index).dt.tz_localize(PARIS)
     f["at"] = pd.to_datetime(f["published_on"], utc=True).dt.tz_convert(PARIS).fillna(rule)
-    f = f.loc[f["at"] <= asof, ["base", "value", "at"]]
+    day = f["at"].dt.tz_localize(None).dt.normalize()
+    # Heure de relevé des prix inconnue : un fixing daté ne compte pas pour les prix du jour de sa parution.
+    f["usable"] = day.where(f["published_on"].isna(), day.map(lambda x: x + B._TARGET_DAY))
+    f = f.loc[f["at"] <= asof, ["base", "value", "at", "usable"]]
     holes = pd.date_range(f.index[0], f.index[-1], freq="MS").difference(f.index)
     if len(holes):
         raise ValueError(f"{path.name} : mois manquants dans l'historique : {', '.join(holes.strftime('%Y-%m'))}")
@@ -75,6 +79,12 @@ def published_fixings(asof: pd.Timestamp, path: Path = Z.FIXINGS) -> tuple[pd.Se
         return f["value"].astype(float), f
     fix = Z.load_fixings(path)
     return fix[fix.index.isin(f.index)], f
+
+
+def known_month(d: pd.Timestamp, origin: pd.DataFrame) -> pd.Timestamp:
+    """Dernier mois connu pour un prix du jour d, d'après `usable` ; un mois absent d'`origin` suit la règle du 1er de m+2."""
+    last, prudent = origin.index[origin["usable"] <= d].max(), B.last_known_month(d)
+    return last if prudent in origin.index else max(last, prudent)
 
 
 def load_calendar(path: Path = CALENDAR) -> pd.DataFrame:
@@ -127,9 +137,17 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
     fix, origin = published_fixings(asof, fixings)
     cal = load_calendar(calendar)
     # Mois manquants à NaN : `adjust` lit le fixing L et lèverait une erreur ; b_sa n'a besoin que de la saisonnalité.
-    months = pd.date_range(fix.index[0], B.last_known_month(asof.tz_localize(None)), freq="MS")
+    months = pd.date_range(fix.index[0], max(fix.index[-1], B.last_known_month(asof.tz_localize(None))), freq="MS")
     raw["hicpxt"] = pd.DataFrame({"month": months, "hicpxt": fix.reindex(months).to_numpy()})
-    bl = B.bond_level(raw)
+
+    def known(x: pd.Timestamp) -> pd.Timestamp:  # niveaux affichés
+        return known_month(x, origin)
+
+    @cache
+    def cautious(x: pd.Timestamp) -> pd.Timestamp:  # historique, z et λ : 1er de m+2, ou plus tard si la parution l'est
+        return min(B.last_known_month(x), known(x))
+
+    bl = B.bond_level(raw, cautious)
     if bl.empty:
         raise ValueError(f"aucune cotation Bund€i avec courbe nominale avant {asof}")
     rows: list[dict] = []
@@ -139,23 +157,29 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
                      "source": source, "mention": mention, **kw})
 
     def seasonal_gap(d: pd.Timestamp) -> str:
-        m = B.last_known_month(d)
+        m = known(d)
         return "" if m in fix.index else f"saisonnalité sans ce mois : {why_missing(m, cal, asof)}"
 
     alive = [i for i, (_, last) in B._bond_lives(bl).items() if last >= last_due(asof)]
-    bonds = bl[bl["isin"].isin(alive)].sort_values("date").groupby("isin").tail(1).sort_values("resid_y")
+    d = bl["date"].max()
+    e = raw["ecb_sv"].loc[raw["ecb_sv"]["date"].isin(bl["date"]), "date"].max()  # NaT sans date commune
+    shown = {d, e, *bl[bl["isin"].isin(alive)].groupby("isin")["date"].max(), *Z.cash_pillars(bl)["date"].tail(1)} - {pd.NaT}
+    today = B.bond_level({**raw, "linkers": raw["linkers"][raw["linkers"]["date"].isin(shown)]}, known)
+    level = pd.concat([bl[~bl["date"].isin(shown)], today], ignore_index=True)
+    bonds = level[level["isin"].isin(alive)].sort_values("date").groupby("isin").tail(1).sort_values("resid_y")
     label = {i: f"Bund€i {B.BONDS[i]['maturity'][:4]} {i}" for i in alive}
 
     # 1. points morts
     screen = L.rv(bl).set_index(["date", "isin"])["z"]
     for r in bonds.itertuples(index=False):
         z = screen.get((r.date, r.isin), np.nan)
+        level_m, signal_m = known(r.date), cautious(r.date)
+        months_used = "" if level_m == signal_m else f"niveau avec {level_m:%Y-%m}, signal avec {signal_m:%Y-%m}"
         add("points morts", label[r.isin], r.b_sa, "% continu", r.date, PRICES,
-            note(late(r.date, asof, "linkers"), seasonal_gap(r.date), "" if np.isfinite(z) else "signal indisponible"),
+            note(late(r.date, asof, "linkers"), seasonal_gap(r.date), months_used if np.isfinite(z) else "signal indisponible"),
             z=z, signal=L.signal(z) or "neutre" if np.isfinite(z) else "")
-    d = bl["date"].max()
-    e = raw["ecb_sv"].loc[raw["ecb_sv"]["date"].isin(bl["date"]), "date"].max()  # NaT sans date commune
-    ns = B.build_ns(raw, pd.DatetimeIndex([d, e]).dropna().unique(), verbose=False)[0].set_index(["date", "tenor"])
+    ns = B.build_ns(raw, pd.DatetimeIndex([d, e]).dropna().unique(), verbose=False, known=cautious,
+                    known_out=known)[0].set_index(["date", "tenor"])
     no_fit = "vide : moins de 3 titres, maturité hors des titres cotés ou ajustement rejeté"
     for T in sorted(B.L1_TENORS):
         v = ns.loc[(d, f"{T}y"), "be_ns"]
@@ -166,11 +190,11 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
         add("points morts", f"courbe ajustée {T} ans, nominal BCE", v, "% annuel", e, "BCE YC, Bundesbank BBSSY",
             "vide : aucune date commune à la courbe BCE et aux cotations" if pd.isna(e)
             else note(late(e, asof, "ecb_sv"), seasonal_gap(e), "" if np.isfinite(v) else no_fit))
-    cp = Z.cash_pillars(bl).tail(1)
+    cp = Z.cash_pillars(level).tail(1)
     d = cp["date"].iloc[0] if len(cp) else d
-    zc = Z.build(cp, fix).set_index("series_id")["value"]
-    known = B.last_known_month(d)
-    gaps = [why_missing(m, cal, asof) for m in (known - pd.DateOffset(months=1), known) if m not in fix.index]
+    zc = Z.build(cp, fix, known=known).set_index("series_id")["value"]
+    needed = pd.date_range(B.last_known_month(d) - pd.DateOffset(months=1), known(d), freq="MS")
+    gaps = [why_missing(m, cal, asof) for m in needed if m not in fix.index]
     for p in Z.PILLARS:
         v = zc.get(f"zc_synth_hicpxt_{p}y", np.nan)
         reason = "" if np.isfinite(v) else "vide : " + (", ".join(gaps) or "piliers ou saisonnalité incomplets")
@@ -197,7 +221,7 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
 
     # 3. saisonnalité
     d = bl["date"].max()
-    used = fix[:B.last_known_month(d)].index[-1]
+    used = fix[:known(d)].index[-1]
     lns = 100 * B.seasonal_logs(fix, used)
     for name, v in ((f"facteur de {MONTHS[asof.month - 1]}", lns[asof.month]),
                     (f"variation de {MONTHS[asof.month - 1]}", lns[asof.month] - lns[(asof.month - 2) % 12 + 1])):

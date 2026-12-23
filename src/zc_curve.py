@@ -8,6 +8,7 @@ Usage : python -m src.zc_curve build   (après `python -m src.breakeven build`)
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -99,16 +100,17 @@ def curve_day(z: np.ndarray, lns: pd.Series, base_month: int, i_base: float, i_n
     return out
 
 
-def build(cp: pd.DataFrame, fix: pd.Series, iota_bp: dict[int, float] = IOTA_BP) -> pd.DataFrame:
+def build(cp: pd.DataFrame, fix: pd.Series, iota_bp: dict[int, float] = IOTA_BP,
+          known: Callable[[pd.Timestamp], pd.Timestamp] = B.last_known_month) -> pd.DataFrame:
     """Table longue (date, series_id, value) depuis les piliers cash et les fixings ; saute les dates sans I_B, sans I_L
     ou sans les douze mois calendaires de la saisonnalité."""
     iota = np.array([iota_bp[p] for p in PILLARS]) / 1e4
     lns_cache: dict[pd.Timestamp, pd.Series] = {}
     rows = []
     for d, cash, lo, hi in zip(cp["date"], cp[list(PILLARS)].to_numpy(dtype=float), cp["lo"], cp["hi"]):
-        L = B.last_known_month(d)
-        base = (d.to_period("M") - 3).to_timestamp()
-        if base not in fix.index or L not in fix.index:
+        L = known(d)
+        base, after = ((d.to_period("M") - k).to_timestamp() for k in (3, 2))
+        if after > L or not {base, after, L} <= set(fix.index):
             continue
         if L not in lns_cache:
             try:
@@ -116,7 +118,7 @@ def build(cp: pd.DataFrame, fix: pd.Series, iota_bp: dict[int, float] = IOTA_BP)
             except ValueError:
                 continue
         z = np.log1p(np.expm1(cash / 100) + iota)
-        for sid, v in curve_day(z, lns_cache[L], base.month, fix[base], fix[L]).items():
+        for sid, v in curve_day(z, lns_cache[L], base.month, fix[base], fix[after]).items():
             rows.append((d, sid, v))
         rows += [(d, f"extrap_synth_hicpxt_{p}y", float(not lo <= p <= hi)) for p in PILLARS]
     return pd.DataFrame(rows, columns=["date", "series_id", "value"])

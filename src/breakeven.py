@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -590,7 +591,8 @@ def _lns_ref(d: pd.Timestamp, lns: pd.Series) -> float:
 
 
 def adjust(b_raw: float, settle: pd.Timestamp, maturity: pd.Timestamp, trade: pd.Timestamp,
-           hicp: pd.Series, lns: pd.Series) -> tuple[float, float, float]:
+           hicp: pd.Series, lns: pd.Series,
+           known: Callable[[pd.Timestamp], pd.Timestamp] = last_known_month) -> tuple[float, float, float]:
     """Retourne (b_sa, b_lag_sa, delta_years).
 
     b_sa (cible principale) : fenêtre Ref(s) -> Ref(T), corrigée de la saisonnalité aux deux
@@ -603,7 +605,7 @@ def adjust(b_raw: float, settle: pd.Timestamp, maturity: pd.Timestamp, trade: pd
     Saisonnalité : b_lag_sa = b_lag - (ln S_ref(T) - ln S(L)) / (τ - Δ).
     """
     tau = (maturity - settle).days / 365.25
-    L = last_known_month(trade)
+    L = known(trade)
     pos_L = L + pd.DateOffset(months=3)
     delta = (pos_L - settle).days / 365.25
     b_sa = b_raw - (_lns_ref(maturity, lns) - _lns_ref(settle, lns)) / tau * 100
@@ -630,6 +632,12 @@ PRICE_TOL = 0.05    # points de prix : |ISMA(KCP) - REN| x durée résiduelle
 YIELD_TOL_BP = 2.0  # et écart de rendement > 2 bp => cotation incohérente (exclue)
 
 
+def _wide_quotes(linkers: pd.DataFrame) -> pd.DataFrame:
+    """Une ligne par (date, isin), colonnes KCP et REN toujours présentes, même si aucune cotation n'en porte."""
+    w = linkers.pivot_table(index=["date", "isin"], columns="item", values="value")
+    return w.reindex(columns=["KCP", "REN"]).reset_index()
+
+
 def quote_consistency(linkers: pd.DataFrame) -> pd.DataFrame:
     """Compare le rendement ISMA recalculé depuis le prix clean (KCP) au rendement publié (REN).
 
@@ -638,7 +646,7 @@ def quote_consistency(linkers: pd.DataFrame) -> pd.DataFrame:
     Écart converti en points de prix (× durée résiduelle) pour ne pas pénaliser les titres
     proches de l'échéance, dont le rendement est très sensible à l'arrondi du prix.
     """
-    w = linkers.pivot_table(index=["date", "isin"], columns="item", values="value").reset_index().dropna()
+    w = _wide_quotes(linkers).dropna()
     rows = []
     for r in w.itertuples(index=False):
         mat = pd.Timestamp(BONDS[r.isin]["maturity"])
@@ -648,15 +656,17 @@ def quote_consistency(linkers: pd.DataFrame) -> pd.DataFrame:
         err = isma_yield(r.isin, s, r.KCP) - r.REN
         resid = (mat - r.date).days / 365.25
         rows.append({"date": r.date, "isin": r.isin, "err_bp": err * 100, "price_err": abs(err) * resid})
-    out = pd.DataFrame(rows)
+    out = pd.DataFrame(rows, columns=["date", "isin", "err_bp", "price_err"])
     # REN publié à 0,01 % avant 2024 (arrondi jusqu'à 0,5 bp) : il faut les deux conditions.
     out["ok"] = ~((out["err_bp"].abs() > YIELD_TOL_BP) & (out["price_err"] > PRICE_TOL))
     return out
 
 
-def bond_level(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    """Une ligne par (date, isin) : rendement réel, contrôle ISMA, points morts par titre."""
-    lk = raw["linkers"].pivot_table(index=["date", "isin"], columns="item", values="value").reset_index()
+def bond_level(raw: dict[str, pd.DataFrame],
+               known: Callable[[pd.Timestamp], pd.Timestamp] = last_known_month) -> pd.DataFrame:
+    """Une ligne par (date, isin) : rendement réel, contrôle ISMA, points morts par titre.
+    `known` : dernier mois HICPxT connu un jour de négociation."""
+    lk = _wide_quotes(raw["linkers"])
     lk = lk.dropna(subset=["KCP"])
     qc = quote_consistency(raw["linkers"])
     bad = set(map(tuple, qc.loc[~qc["ok"], ["date", "isin"]].itertuples(index=False)))
@@ -676,11 +686,11 @@ def bond_level(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
             continue
         b_raw = spread_to_nominal(isin, s, r.KCP, bbk_zero, bbk.loc[d].to_numpy(), d)
         b_ecb = spread_to_nominal(isin, s, r.KCP, svensson, ecb.loc[d].to_numpy(), d) if d in ecb.index else np.nan
-        L = last_known_month(d)
+        L = known(d)
         if L not in lns_cache:
             lns_cache[L] = seasonal_logs(hicp, L)
-        b_sa, b_lag, delta = adjust(b_raw, s, mat, d, hicp, lns_cache[L])
-        b_ecb_sa = adjust(b_ecb, s, mat, d, hicp, lns_cache[L])[0] if np.isfinite(b_ecb) else np.nan
+        b_sa, b_lag, delta = adjust(b_raw, s, mat, d, hicp, lns_cache[L], known)
+        b_ecb_sa = adjust(b_ecb, s, mat, d, hicp, lns_cache[L], known)[0] if np.isfinite(b_ecb) else np.nan
         rows.append({"date": d, "isin": isin, "resid_y": (mat - d).days / 365.25,
                      "ren": r.REN, "isma_check": isma_yield(isin, s, r.KCP),
                      "b_raw": b_raw, "b_lag": b_lag, "b_sa": b_sa, "b_ecb_sa": b_ecb_sa, "delta_y": delta})
@@ -990,9 +1000,10 @@ def fit_ns_day(bonds: list[dict], lam: float, lam2: float | None = None, weights
             "rmse_bp": float(np.sqrt((ybp ** 2).mean())) if ok else np.inf, "ok": ok}
 
 
-def _ns_day_inputs(raw: dict[str, pd.DataFrame]) -> dict[pd.Timestamp, list[dict]]:
+def _ns_day_inputs(raw: dict[str, pd.DataFrame],
+                   known: Callable[[pd.Timestamp], pd.Timestamp] = last_known_month) -> dict[pd.Timestamp, list[dict]]:
     """Titres retenus par jour : mêmes filtres que `bond_level` (cotations cohérentes, ≥ 6 mois, courbe BBK du jour)."""
-    lk = raw["linkers"].pivot_table(index=["date", "isin"], columns="item", values="value").reset_index()
+    lk = _wide_quotes(raw["linkers"])
     lk = lk.dropna(subset=["KCP"])
     qc = quote_consistency(raw["linkers"])
     bad = set(map(tuple, qc.loc[~qc["ok"], ["date", "isin"]].itertuples(index=False)))
@@ -1006,7 +1017,7 @@ def _ns_day_inputs(raw: dict[str, pd.DataFrame]) -> dict[pd.Timestamp, list[dict
             continue
         if (pd.Timestamp(BONDS[isin]["maturity"]) - _settle(d)).days < MIN_SETTLED_DAYS:
             continue
-        L = last_known_month(d)
+        L = known(d)
         if L not in lns_cache:
             lns_cache[L] = seasonal_logs(hicp, L)
         out.setdefault(d, []).append(real_bond_inputs(isin, d, r.KCP, lns_cache[L]))
@@ -1115,11 +1126,15 @@ def _num(x: float | None, spec: str, unit: str = "") -> str:
 
 
 def build_ns(raw: dict[str, pd.DataFrame], dates: pd.DatetimeIndex, weights: str = "inv_dur",
-             verbose: bool = True) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    days = _ns_day_inputs(raw)
+             verbose: bool = True, known: Callable[[pd.Timestamp], pd.Timestamp] | None = None,
+             known_out: Callable[[pd.Timestamp], pd.Timestamp] | None = None) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """`known` : dernier mois HICPxT connu un jour donné ; `known_out` : la même règle pour les courbes de `dates`, sans effet sur λ."""
+    days = _ns_day_inputs(raw) if known is None else _ns_day_inputs(raw, known)
     pre = prefit_lambda(days)
     lam = pre["lam"]
     lam2 = prefit_lambda2(days, lam)
+    if known_out is not None:
+        days |= _ns_day_inputs({**raw, "linkers": raw["linkers"][raw["linkers"]["date"].isin(dates)]}, known_out)
     fits = ns_curves(days, lam, lam2, weights)
     bbk = raw["bbk_sv"].set_index("date")[SV_COLS]
     ecb = raw["ecb_sv"].set_index("date")[SV_COLS]

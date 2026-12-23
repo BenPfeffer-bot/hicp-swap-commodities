@@ -85,7 +85,7 @@ def test_every_line_has_date_source_and_value_or_reason(fiche):
 
 
 def test_fresh_prices_have_no_alert_and_the_ecb_day_is_said_to_be_normal(fiche):
-    assert row(fiche, I30, "points morts")["mention"] == ""
+    assert row(fiche, I30, "points morts")["mention"] == "niveau avec 2026-11, signal avec 2026-10"
     ecb = row(fiche, "10 ans, nominal BCE")
     assert ecb["date"].date().isoformat() == "2026-12-18"  # à 8 h, la courbe de lundi n'est pas parue
     assert "EN RETARD" in ecb["mention"] and "délai normal" in ecb["mention"]
@@ -295,3 +295,137 @@ def test_unreachable_source_keeps_its_cache(tmp_path, monkeypatch, capsys):
     pd.DataFrame({"date": [pd.Timestamp("2026-12-21")], "value": [2.4]}).to_parquet(tmp_path / "estr.parquet")
     assert len(D.load_raw(asof=D.parse_asof("2026-12-23T13:15"), refresh=True)["estr"]) == 1
     assert "cache conservé" in capsys.readouterr().err
+
+
+NOV, OCT = pd.Timestamp("2026-11-01"), pd.Timestamp("2026-10-01")
+
+
+@pytest.mark.parametrize("published, day, month", [
+    ("2026-12-17T10:00:00Z", "2026-12-16", OCT),
+    ("2026-12-17T10:00:00Z", "2026-12-17", OCT),  # jour de parution : prix relevé à une heure inconnue
+    ("2026-12-17T10:00:00Z", "2026-12-18", NOV),
+    ("2026-12-18T10:00:00Z", "2026-12-18", OCT),
+    ("2026-12-18T10:00:00Z", "2026-12-21", NOV),  # week-end entre les deux
+    ("2026-12-24T10:00:00Z", "2026-12-24", OCT),
+    ("2026-12-24T10:00:00Z", "2026-12-28", NOV),  # Noël puis week-end
+    ("", "2026-12-31", OCT),  # sans date : 1er de m+2
+    ("", "2027-01-04", NOV),
+    ("2026-12-17T10:00:00Z", "2027-01-04", NOV),  # les deux règles se rejoignent
+    ("2027-01-05T10:00:00Z", "2027-01-05", OCT),  # parution après le 1er de m+2 : pas d'avance non plus
+    ("2027-01-05T10:00:00Z", "2027-01-06", NOV),
+])
+def test_a_fixing_counts_from_the_target_day_after_its_release(published, day, month, tmp_path):
+    path = write_fixings(tmp_path / "f.csv")
+    path.write_text(path.read_text().replace("2026-12-18T10:00:00Z", published))
+    origin = D.published_fixings(D.parse_asof("2027-01-07"), path)[1]
+    assert D.known_month(pd.Timestamp(day), origin) == month
+
+
+def test_a_missing_fixing_stays_the_expected_month(tmp_path):
+    origin = D.published_fixings(MORNING, write_fixings(tmp_path / "f.csv", drop=("2026-10", "2026-11")))[1]
+    assert D.known_month(pd.Timestamp("2026-12-21"), origin) == OCT
+
+
+def bump_november(path, factor=1.01):
+    """Novembre hors du profil saisonnier : les deux règles donnent des niveaux différents."""
+    lines = path.read_text().splitlines()
+    for k, x in enumerate(lines):
+        c = x.split(",")
+        if c[1] == "2026-11":
+            lines[k] = ",".join([*c[:3], f"{float(c[3]) * factor:.10f}", *c[4:]])
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_levels_use_the_new_fixing_and_the_signal_does_not(raw, fixings, fiche, tmp_path):
+    t = D.sheet(MORNING, raw, bump_november(write_fixings(tmp_path / "f.csv")))
+    moved = ~np.isclose(t["valeur"], fiche["valeur"], rtol=0, atol=1e-9)
+    levels = t["element"].str.contains("DE000|courbe ajustée 10 ans$|pilier") & t["bloc"].isin(["points morts", "saisonnalité"])
+    assert moved[levels].all()
+    assert not moved[t["element"].str.contains("nominal BCE")].any()  # prix du vendredi 18, jour de la parution
+    assert "jusqu'à 2026-11" in row(t, "facteur de décembre")["mention"]
+    pd.testing.assert_series_equal(t["z"], fiche["z"])
+    pd.testing.assert_series_equal(t["signal"], fiche["signal"])
+
+
+def test_pillars_keep_their_base_month_when_the_last_fixing_is_newer(raw, fixings, tmp_path):
+    fix, origin = D.published_fixings(MORNING, fixings)
+    cp = pd.DataFrame({"date": [pd.Timestamp("2026-12-21")], **{p: [2.0] for p in D.Z.PILLARS}, "lo": [3.0], "hi": [20.0]})
+    # Profil saisonnier parfait : un mois de plus ne change ni la saisonnalité, ni les indices, ni le portage.
+    new = D.Z.build(cp, fix, known=lambda d: D.known_month(d, origin))
+    pd.testing.assert_frame_equal(new, D.Z.build(cp, fix), rtol=1e-9)
+
+
+def test_a_bond_says_when_its_level_and_signal_use_different_months(fiche, fixings):
+    said = fiche["mention"].str.contains("signal avec")
+    assert list(fiche.loc[said, "bloc"]) == ["points morts"] * 3 and fiche.loc[said, "element"].str.startswith("Bund€i").all()
+    for asof, last in (("2026-12-18T10:30", "2026-12-17"), ("2026-12-18T12:00", "2026-12-17"), ("2027-01-06T08:00", "2027-01-05")):
+        t = D.sheet(D.parse_asof(asof), make_raw(last), fixings)
+        assert not t["mention"].str.contains("signal avec").any(), asof
+
+
+def test_a_late_fixing_does_not_reach_the_signal_of_its_release_day(tmp_path):
+    d, data = pd.Timestamp("2027-01-05"), make_raw("2027-01-05")
+    lk = data["linkers"]
+    data["linkers"] = pd.concat([lk[(lk["date"] != d) | (lk["isin"] != I30)], quotes([d], [I30], real=0.98)], ignore_index=True)
+    path = write_fixings(tmp_path / "f.csv")
+    path.write_text(path.read_text().replace("2026-12-18T10:00:00Z", "2027-01-05T10:00:00Z"))
+    asof = D.parse_asof("2027-01-06T08:00")
+    cols, before = ["element", "date", "valeur", "z", "signal"], D.sheet(asof, data, path)
+    after = D.sheet(asof, data, bump_november(path))
+    bonds = before["element"].str.startswith("Bund€i") & (before["bloc"] == "points morts")
+    assert bonds.sum() == 3 and before.loc[bonds, "z"].notna().all()
+    pd.testing.assert_frame_equal(after.loc[bonds, cols], before.loc[bonds, cols])
+
+
+def test_lambda_is_estimated_with_the_cautious_rule_on_the_day_shown(monkeypatch):
+    d, data, calls = pd.Timestamp("2025-09-23"), make_raw("2025-09-23"), []
+    data["linkers"] = pd.concat([quotes([d], [i], r) for i, r in zip((I26, I30, I33, I46), (1.10, 1.15, 1.19, 1.25))])
+    build_ns = B.build_ns
+
+    def spy(raw, *a, **k):
+        out = build_ns(raw, *a, **k)
+        calls.append((raw, out[2]["lam"]))
+        return out
+    monkeypatch.setattr(B, "build_ns", spy)
+    D.sheet(D.parse_asof("2025-09-24T13:00"), data)
+    used, lam = calls[0]
+    # λ recalculé ici : l'optimiseur ne donne pas les mêmes décimales sur toutes les machines.
+    cautious, shown = (B.prefit_lambda(B._ns_day_inputs(used, lambda _, m=m: pd.Timestamp(m)))["lam"].iloc[-1]
+                       for m in ("2025-07-01", "2025-08-01"))
+    assert lam == pytest.approx(cautious, abs=1e-9)
+    assert abs(cautious - shown) > 0.01
+
+
+def without(raw, item, day="2026-12-21"):
+    lk = raw["linkers"]
+    return {**raw, "linkers": lk[(lk["date"] != day) | ~lk["item"].isin([item] if isinstance(item, str) else item)]}
+
+
+def test_a_day_without_published_yields_keeps_its_values(raw, fixings):
+    asof = D.parse_asof("2026-12-22T13:00")
+    pd.testing.assert_frame_equal(D.sheet(asof, without(raw, "REN"), fixings), D.sheet(asof, raw, fixings))
+
+
+def test_a_day_without_prices_is_a_day_without_quotes(raw, fixings):
+    asof = D.parse_asof("2026-12-22T13:00")
+    t = D.sheet(asof, without(raw, "KCP"), fixings)
+    assert len(t) == 23 and row(t, I30, "points morts")["date"].date().isoformat() == "2026-12-18"
+    pd.testing.assert_frame_equal(t, D.sheet(asof, without(raw, ["KCP", "REN"]), fixings))
+
+
+@pytest.mark.parametrize("item", ["REN", "KCP", ["KCP", "REN"]])
+def test_the_displayed_rule_accepts_an_incomplete_day(item, raw, fixings):
+    fix = D.published_fixings(MORNING, fixings)[0]
+    data = {**without(raw, item), "hicpxt": pd.DataFrame({"month": fix.index, "hicpxt": fix.to_numpy()})}
+    day = pd.DatetimeIndex(["2026-12-21"])
+    out = B.build_ns(data, day, verbose=False, known_out=B.last_known_month)[0]
+    pd.testing.assert_frame_equal(out, B.build_ns(data, day, verbose=False)[0])
+    assert out["be_ns"].isna().all() == (item != "REN")
+
+
+def test_before_eleven_on_the_release_day_the_fixing_is_unknown(tmp_path):
+    asof, data = D.parse_asof("2026-12-18T10:59"), make_raw("2026-12-17")
+    t = D.sheet(asof, data, write_fixings(tmp_path / "a.csv"))
+    assert "2026-10" in row(t, "dernier HICPxT")["element"]
+    pd.testing.assert_frame_equal(D.sheet(asof, data, bump_november(write_fixings(tmp_path / "b.csv"), 5)), t)
