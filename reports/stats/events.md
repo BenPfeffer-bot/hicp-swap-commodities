@@ -39,7 +39,7 @@ Surprise = réel − AR(p) (pas de consensus de marché) : une partie de la « s
 
 Jours avec au moins une publication : |Δbe| moyen 2.22 bp (n=768) vs 2.21 bp les autres jours (n=2212), p Welch 0.918.
 
-`hicp_fr_flash` en [−1,+1] passe de p 0,0579 à 0,04998 au recalcul, donc juste sous 5 % ; ces p sont bruts, la correction de Holm est dans `events_v2.md`.
+`hicp_fr_flash` en [−1,+1] passe de p 0,0579 à 0,04998 au recalcul, donc juste sous 5 % ; ces p sont bruts, la correction de Holm est dans `events_v2.md`. La surprise y est calculée sur la valeur finale, à la date estimée du flash.
 
 ## DE 5y (exploratoire)
 

@@ -2,7 +2,7 @@
 
 Δbe(t−h→t) en bp régressé sur les rendements log cumulés sur la même fenêtre (en %), tous les régresseurs ensemble ; coefficient = bp de point mort pour +1 % de prix. Fenêtres chevauchantes, erreurs Newey-West avec h lags (hebdo : h lags, h ∈ {1, 4} semaines). Échantillon à partir du 2017-10-23 (début du TTF). Sous-périodes : avant 2021 / 2021-2023 / après 2023. Cellule = coefficient (t HAC) et étoiles (10/5/1 %).
 
-Timing : les futures Yahoo clôturent après la Bundesbank ; en journalier h=1, une partie du rendement de t est postérieure au be(t), ce qui atténue le coefficient — l'hebdo est la référence.
+Timing : les futures Yahoo clôturent après la Bundesbank ; en journalier h=1, une partie du rendement de t est postérieure au be(t), ce qui peut atténuer le coefficient (non testé) ; l'hebdo est la référence.
 
 ## DE 10y — TTF winsorisé 1/99 %
 

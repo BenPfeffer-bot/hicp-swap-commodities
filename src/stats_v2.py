@@ -305,7 +305,7 @@ def cmd_us(panel: pd.DataFrame, res: dict) -> None:
           "ΔT5YIE, ΔT10YIE (FRED, bp, jours de cotation US) ~ Δlog prix (%) ; Brent = `DCOILBRENTEU` (forward-fill "
           "≤ 3 jours sur le calendrier US), WTI = `DCOILWTICO`. Régressions univariées, NW 5 lags (jour) / 4 (hebdo "
           "W-FRI). Les lignes euro reprennent la même spécification (Brent seul) sur le panel TARGET. Le WTI et "
-          "les points morts US clôturent tous deux à New York : pas de problème d'horaire côté US.", "",
+          "les points morts US clôturent tous deux à New York.", "",
           S.md_table(pd.DataFrame(rows)), ""]
     (OUT / "us_v2.md").write_text("\n".join(md) + "\n")
     print("us → reports/stats/us_v2.md")
@@ -620,14 +620,14 @@ def cmd_summary(panel: pd.DataFrame) -> None:
     lines += [
         "## Réponses", "",
         f"**(1) Dimson et contrôles.** En journalier, le coefficient contemporain v1 ({c(v1d)}) passe à {c(dd)} avec "
-        f"Dimson (Σ t, t−1) et {c(h2)} en Δ sur 2 jours : une partie du choc Brent du jour t n'entre dans le point "
-        f"mort que le lendemain (clôtures non synchrones). Avec les contrôles : {c(cd)} (contemporain), {c(dcd)} "
+        f"Dimson (Σ t, t−1) et {c(h2)} en Δ sur 2 jours. Les clôtures non synchrones sont une explication "
+        f"possible, non testée. Avec les contrôles : {c(cd)} (contemporain), {c(dcd)} "
         f"(Dimson), {c(dcdw)} en Dimson avec le Brent winsorisé 1/99 % (le 2020-04-21, Dated Brent −64 %, pèse "
         f"lourd). En hebdo, v1 {c(v1w)}, Dimson {c(dw)}, contrôles {c(cw)}, Dimson + contrôles {c(dcw)}. "
-        f"Les contrôles absorbent une partie du coefficient : le point mort US décalé ({fr(usl['b'])} bp par bp, "
-        f"t {fr(usl['t'], 1)}) et le nominal DE ({fr(nom['b'])} bp par bp, t {fr(nom['t'], 1)}) portent probablement un facteur "
-        "commun « reflation » que le Brent captait en partie. L'écart journalier/hebdo de la v1 vient donc surtout "
-        "des horaires de clôture ; l'hebdo, déjà robuste aux horaires, ne change que par les contrôles.", "",
+        f"Le coefficient Brent est plus bas avec les contrôles, dont le point mort US décalé ({fr(usl['b'])} bp par bp, "
+        f"t {fr(usl['t'], 1)}) et le nominal DE ({fr(nom['b'])} bp par bp, t {fr(nom['t'], 1)}) ; un facteur commun "
+        "« reflation » est une explication possible, non testée. Les horaires de clôture en sont une aussi pour l'écart "
+        "journalier/hebdo de la v1.", "",
         f"**(2) 2021-2023.** Pas de régime 2021-2023 robuste. Hebdo, jointe + contrôles : "
         f"{' / '.join(fr(x['b']) for x in sub_w)} bp ({', '.join(per)} ; t {' / '.join(fr(x['t'], 1) for x in sub_w)}), "
         f"Chow Brent p {pp(chw['p_brent'])} ; hebdo v1 sans contrôles : {' / '.join(fr(x['b']) for x in sub_v1w)} "
@@ -638,18 +638,17 @@ def cmd_summary(panel: pd.DataFrame) -> None:
         f"survit pas au recoupement ; en hebdo Dimson + contrôles, le β 2021-2023 tombe même à "
         f"{fr(reg[f'{t0}|hebdo|dimson_ctl|2021-2023']['b'])} (t {fr(reg[f'{t0}|hebdo|dimson_ctl|2021-2023']['t'], 1)}), "
         "non significatif ; les seuls β Brent négatifs de toutes les tables sont ceux-là (hebdo Dimson + contrôles 2021-2023, toutes cibles, de −0,05 à 0). Les Chow « tous coefficients » rejettent "
-        f"(hebdo p {pp(chw['p_all'])}) à cause des contrôles (le poids du point mort US varie), pas du Brent. "
+        f"(hebdo p {pp(chw['p_all'])}) ; ce test global ne dit pas quel coefficient change. "
         f"Asymétrie hausses/baisses : {fr(asw['pos']['b'])} / {fr(asw['neg']['b'])} en hebdo (p égalité "
         f"{pp(asw['p_eq'])}), {fr(asd['pos']['b'])} / {fr(asd['neg']['b'])} en journalier (p {pp(asd['p_eq'])}) : "
         "pas d'asymétrie détectable. Coefficient glissant 2 ans : `rolling_passthrough_v2.png`.", "",
-        f"**(3) États-Unis.** À maturité et horaire comparables, le résultat US ne diffère pas vraiment. "
+        f"**(3) États-Unis.** Ordres de grandeur proches dans des régressions séparées ; l'équivalence n'est pas testée. "
         f"Hebdo (Brent seul) : ΔT10YIE {c(usw10)} contre {c(euw)} pour le 10y DE ; ΔT5YIE {c(usw5)} (WTI "
-        f"{c(usw5w)}) contre {c(euw5)} pour le 5y DE (depuis 2018-04). En journalier, l'US est net dès le "
-        f"contemporain (T5YIE {c(usd5)}, T10YIE {c(usd10)}), parce que le pétrole et les points morts US "
-        f"clôturent à New York ; le 10y DE contemporain ne fait que {c(eud)}, mais {c(eud_dim)} en Dimson, au "
-        f"niveau de l'US. R² hebdo : US 10y {fr(usw10['r2'], 2)}, DE 10y {fr(euw['r2'], 2)}. Le pass-through "
-        "euro n'est donc pas plus faible par nature : la v1 le sous-estimait en journalier à cause des horaires, "
-        "et il est plus fort en 5y qu'en 10y des deux côtés de l'Atlantique.", "",
+        f"{c(usw5w)}) contre {c(euw5)} pour le 5y DE (depuis 2018-04). En journalier contemporain : T5YIE "
+        f"{c(usd5)}, T10YIE {c(usd10)}, 10y DE {c(eud)} ; en Dimson, 10y DE {c(eud_dim)}. Les horaires de clôture "
+        f"sont une explication possible de cet écart, non testée. R² hebdo : US 10y {fr(usw10['r2'], 2)}, DE 10y "
+        f"{fr(euw['r2'], 2)}. Le coefficient hebdo estimé est plus élevé en 5y qu'en 10y aux États-Unis comme en "
+        "Allemagne, sans test de la différence.", "",
     ]
     if has_ns:
         nsw, nsd = b("ns_10y", "hebdo", "v1"), b("ns_10y", "jour", "dimson_ctl")
@@ -673,21 +672,23 @@ def cmd_summary(panel: pd.DataFrame) -> None:
     lines += [
         f"**(5) Event study.** Composante énergie du flash EA : β {fr(en['win']['b'])} bp par σ (p "
         f"{pp(en['win']['p'])}, n {en['n']}), MDE {fr(en['mde'])} bp par σ en [−1,+1], {fr(en['mde_ctl'])} avec le "
-        f"Brent de la fenêtre en contrôle, {fr(en['mde_wk'])} en hebdo. Seuls {share['n_flash']} événement(s) "
-        f"({fr(100 * share['share'], 1)} %) utilisent la vraie valeur flash (`vintage=flash`) : la surprise reste "
-        f"mesurée sur la valeur finale, avec erreur. Sur 17 indicateurs, MDE {fr(min(mdes))}-{fr(max(mdes))} bp par "
-        f"σ ; significatifs à 5 % : {nr['a']} bruts / {nh['a']} après Holm en [−1,+1], {nr['c']} / {nh['c']} avec "
-        f"contrôle Brent, {nr['wk']} / {nh['wk']} en hebdo. Aucune publication ne déplace le point mort 10y d'un "
-        "montant détectable : un effet d'1 bp par σ est à la limite de ce que l'échantillon peut voir.", "",
+        f"Brent de la fenêtre en contrôle, {fr(en['mde_wk'])} en hebdo. Pour l'énergie, {share['n_flash']} événement(s) "
+        f"({fr(100 * share['share'], 1)} %) utilisent la vraie valeur flash (`vintage=flash`) ; les autres, la valeur "
+        f"finale, avec erreur. Sur 17 indicateurs, MDE {fr(min(mdes))}-{fr(max(mdes))} bp par "
+        f"σ en [−1,+1] ; significatifs à 5 % : {nr['a']} bruts / {nh['a']} après Holm en [−1,+1], {nr['c']} / {nh['c']} avec "
+        f"contrôle Brent, {nr['wk']} / {nh['wk']} en hebdo. Aucun effet significatif à 5 % après Holm ; le "
+        "minimum détectable (puissance 80 %) dépend de l'indicateur, voir `events_v2.md`.", "",
         "## Limites", "",
         "- Point mort Bund€i reconstruit (pas un swap HICPxT) ; 10y interpolé entre le 2033 et le 2046 depuis "
         "2023-04 (Δ journaliers bruités).",
         "- Points morts US = Treasury − TIPS (FRED), sans correction de saisonnalité ni de prime de liquidité ; "
         "comparaison US/euro sur des maturités et des marchés de profondeur très différente.",
-        "- Les contrôles (point mort US, nominal DE) sont eux-mêmes en partie des canaux du choc pétrolier : le "
-        "coefficient « avec contrôles » est un effet partiel, une borne basse du pass-through total.",
-        "- Surprises = réel − AR(p), sans consensus ; flashs mesurés sur la valeur finale sauf "
-        f"{share['n_flash']} cas.", "",
+        "- Le coefficient « avec contrôles » est conditionnel au point mort US et au nominal DE, qui peuvent eux-mêmes "
+        "réagir au choc pétrolier (canal possible, non testé).",
+        "- Surprises = réel − AR(p), sans consensus. Vraies valeurs flash dans le panel, zone euro : "
+        + ", ".join(f"{nom_} {res['ev_flash_share'].get(f'hicp_ea_flash_{k}', {'n_flash': 0})['n_flash']}"
+                    for k, nom_ in (("headline", "indice global"), ("core", "sous-jacent"), ("energy", "énergie")))
+        + " ; les autres flashs, dont tous les nationaux, sont mesurés sur la valeur finale.", "",
         "Détails : `passthrough_v2.md`, `us_v2.md`, `regimes_v2.md`, `events_v2.md`, figures "
         "`rolling_passthrough_v2.png`, `events_v2.png`, chiffres dans `results_v2.json`.",
     ]

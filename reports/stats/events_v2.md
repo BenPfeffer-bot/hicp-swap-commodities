@@ -28,7 +28,7 @@ Flashs : `actual` = valeur du communiqué flash (`vintage=flash`) quand data-fla
 
 Significatifs à 5 % — bruts : [−1,+1] 1, + Brent 0, hebdo 1 ; après Holm : 0, 0, 0 (sur 17).
 
-`hicp_fr_flash` en [−1,+1] passe de p 0,0579 à 0,04998 au recalcul, donc juste sous 5 % brut ; rien ne reste après Holm.
+`hicp_fr_flash` en [−1,+1] passe de p 0,0579 à 0,04998 au recalcul, donc juste sous 5 % brut ; rien ne reste après Holm. La surprise y est calculée sur la valeur finale, à la date estimée du flash (aucune vraie valeur flash).
 
 ## be_ns_10y (NS réel)
 
