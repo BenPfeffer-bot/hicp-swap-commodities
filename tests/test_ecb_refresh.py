@@ -32,7 +32,7 @@ def cache(tmp_path, monkeypatch):
 @pytest.fixture
 def refresh(caller, cache):
     if caller == "daily_sheet":
-        return lambda: D.load_raw(D.parse_asof("2026-12-23T13:15"), refresh=True)["ecb_sv"]
+        return lambda: D.load_raw(asof=D.parse_asof("2026-12-23T13:15"), refresh=True)["ecb_sv"]
     return lambda: B._cache("ecb_sv", True, B._fetch_ecb_sv)
 
 

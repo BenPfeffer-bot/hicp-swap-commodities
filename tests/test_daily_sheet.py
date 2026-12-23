@@ -291,7 +291,7 @@ def test_unreachable_source_keeps_its_cache(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(B, "_get", down)
     monkeypatch.setattr(D, "FILES", {"estr": tmp_path / "estr.parquet"})
     with pytest.raises(RuntimeError, match="ni cache"):
-        D.load_raw(MORNING)
+        D.load_raw(asof=MORNING)
     pd.DataFrame({"date": [pd.Timestamp("2026-12-21")], "value": [2.4]}).to_parquet(tmp_path / "estr.parquet")
-    assert len(D.load_raw(D.parse_asof("2026-12-23T13:15"), refresh=True)["estr"]) == 1
+    assert len(D.load_raw(asof=D.parse_asof("2026-12-23T13:15"), refresh=True)["estr"]) == 1
     assert "cache conservé" in capsys.readouterr().err
