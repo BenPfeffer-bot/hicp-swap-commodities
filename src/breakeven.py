@@ -1193,8 +1193,9 @@ def ns_quality(be: pd.DataFrame, T: int, start: str, cols: tuple[str, ...] = ("b
     return out
 
 
-def timing_diagnostic(raw: dict[str, pd.DataFrame], since: str = "2021-03-01") -> dict[str, dict[int, float]]:
-    """Corrélations décalées des Δ : rendement réel Bund€i vs nominal ZC BBK / BCE, et BBK vs BCE (10y)."""
+def timing_diagnostic(raw: dict[str, pd.DataFrame], since: str = "2021-03-01") -> dict[str, dict[int, float] | None]:
+    """Corrélations décalées des Δ : rendement réel Bund€i vs nominal ZC BBK / BCE, et BBK vs BCE (10y).
+    None pour un titre sans aucun `REN` dans l'historique."""
     bbk = raw["bbk_sv"].set_index("date")[SV_COLS]
     ecb = raw["ecb_sv"].set_index("date")[SV_COLS]
     lk = raw["linkers"]
@@ -1209,6 +1210,9 @@ def timing_diagnostic(raw: dict[str, pd.DataFrame], since: str = "2021-03-01") -
 
     out = {"nominal BBK 10y vs nominal BCE 10y": lags(z(bbk_zero, bbk, 10.0), z(svensson, ecb, 10.0))}
     for isin in ("DE0001030583", "DE0001030575"):
+        if isin not in ren:
+            out[f"réel {BONDS[isin]['maturity'][:4]}"] = None
+            continue
         T = round((pd.Timestamp(BONDS[isin]["maturity"]) - pd.Timestamp("2024-01-01")).days / 365.25)
         out[f"réel {BONDS[isin]['maturity'][:4]} vs nominal BBK {T}y"] = lags(ren[isin], z(bbk_zero, bbk, float(T)))
         out[f"réel {BONDS[isin]['maturity'][:4]} vs nominal BCE {T}y"] = lags(ren[isin], z(svensson, ecb, float(T)))
@@ -1300,6 +1304,9 @@ def cmd_diagnose_ns() -> int:
               "de la veille.", "",
               "| Série | k = −1 | k = 0 | k = +1 |", "|---|---|---|---|"]
     for name, v in tm.items():
+        if v is None:
+            lines.append(f"| {name} | absent : aucun rendement `REN` dans l'historique | | |")
+            continue
         lines.append(f"| {name} | {v[-1]:.3f} | {v[0]:.3f} | {v[1]:.3f} |")
     lines += ["", "Les prix Bund€i Bundesbank sont synchrones avec la courbe Svensson Bundesbank (corrélation nulle aux "
               "décalages ±1). La courbe BCE ne l'est pas : une part du mouvement BCE du jour t n'apparaît dans les prix "

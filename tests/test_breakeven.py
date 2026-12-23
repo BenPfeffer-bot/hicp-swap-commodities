@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -201,3 +203,33 @@ def test_build_checks_contract_before_writing_ns_outputs(tmp_path, monkeypatch):
     assert not (tmp_path / "ns_fits.parquet").exists()
     assert not (tmp_path / "ns_meta.json").exists()
     assert not (tmp_path / "breakeven.parquet").exists()
+
+
+def test_diagnose_ns_reports_a_bond_missing_from_a_short_history(tmp_path, monkeypatch):
+    """Historique fini en 2020, avant l'émission du 2033 : la commande finit et le rapport dit que le titre manque."""
+    dates = pd.bdate_range("2020-12-01", periods=10)
+    quotes = []
+    for k, d in enumerate(dates):
+        s = B._settle(d)
+        for isin in B.BONDS.keys() - {"DE0001030583"}:
+            t, cf, accrued, _ = B._bond_cf(isin, s)
+            clean = float((cf * np.exp((0.01 + 0.001 * (k % 3)) * t)).sum() - accrued)
+            quotes += [(d, isin, "KCP", clean), (d, isin, "REN", B.isma_yield(isin, s, clean))]
+    months = pd.date_range("2010-01-01", "2020-12-01", freq="MS")
+    curve = pd.concat([_flat(1.0 + 0.1 * (k % 3), d) for k, d in enumerate(dates)], ignore_index=True)
+    raw = {"linkers": pd.DataFrame(quotes, columns=["date", "isin", "item", "value"]),
+           "hicpxt": pd.DataFrame({"month": months, "hicpxt": 100 * np.exp(0.001 * np.arange(len(months)))}),
+           "bbk_sv": curve, "ecb_sv": curve}
+    monkeypatch.setattr(B, "_load_raw", lambda: raw)
+    monkeypatch.setattr(B, "ROOT", tmp_path)
+    monkeypatch.setattr(B, "REPORT_DIR", tmp_path)
+    for name in ("PROCESSED", "NS_FITS", "NS_MD"):
+        monkeypatch.setattr(B, name, tmp_path / name)
+    ns, fits, meta = B.build_ns(raw, dates)
+    B.interpolate_tenors(B.bond_level(raw), dates).merge(ns, on=["date", "tenor"]).to_parquet(B.PROCESSED)
+    fits.drop(columns="beta").to_parquet(B.NS_FITS)
+    (tmp_path / "ns_meta.json").write_text(json.dumps(meta))
+    assert B.cmd_diagnose_ns() == 0
+    rows = [line for line in B.NS_MD.read_text().splitlines() if line.startswith("| réel ")]
+    assert rows[0] == "| réel 2033 | absent : aucun rendement `REN` dans l'historique | | |"
+    assert [r.split(" | ")[0] for r in rows[1:]] == ["| réel 2046 vs nominal BBK 22y", "| réel 2046 vs nominal BCE 22y"]
