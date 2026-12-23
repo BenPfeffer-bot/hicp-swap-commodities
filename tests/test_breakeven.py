@@ -233,3 +233,35 @@ def test_diagnose_ns_reports_a_bond_missing_from_a_short_history(tmp_path, monke
     rows = [line for line in B.NS_MD.read_text().splitlines() if line.startswith("| réel ")]
     assert rows[0] == "| réel 2033 | absent : aucun rendement `REN` dans l'historique | | |"
     assert [r.split(" | ")[0] for r in rows[1:]] == ["| réel 2046 vs nominal BBK 22y", "| réel 2046 vs nominal BCE 22y"]
+
+
+@pytest.mark.parametrize("start, missing", [("2020-12-01", False), ("2021-06-01", True)])
+def test_diagnose_ns_does_not_infer_timing_from_incomplete_correlations(tmp_path, monkeypatch, start, missing):
+    dates = pd.bdate_range(start, periods=10)
+    quotes = []
+    for k, d in enumerate(dates):
+        for isin in B.BONDS.keys() - {"DE0001030542"}:
+            clean = 100.0 + k % 3
+            quotes.append((d, isin, "KCP", clean))
+            if not (missing and isin == "DE0001030583"):
+                quotes.append((d, isin, "REN", B.isma_yield(isin, B._settle(d), clean)))
+    curve = pd.concat([_flat(1.0 + 0.1 * (k % 3), d) for k, d in enumerate(dates)], ignore_index=True)
+    raw = {"linkers": pd.DataFrame(quotes, columns=["date", "isin", "item", "value"]),
+           "hicpxt": pd.DataFrame({"month": pd.date_range("2010-01-01", start, freq="MS"), "hicpxt": 100.0}),
+           "bbk_sv": curve, "ecb_sv": curve}
+    monkeypatch.setattr(B, "_load_raw", lambda: raw)
+    monkeypatch.setattr(B, "ROOT", tmp_path)
+    monkeypatch.setattr(B, "REPORT_DIR", tmp_path)
+    for name in ("PROCESSED", "NS_FITS", "NS_MD"):
+        monkeypatch.setattr(B, name, tmp_path / name)
+    monkeypatch.setattr(B, "write_snapshot", lambda be: tmp_path / "snapshot.csv")
+    assert B.cmd_build() == 0
+    assert B.cmd_diagnose_ns() == 0
+    report = B.NS_MD.read_text()
+    if missing:
+        assert "| réel 2033 | absent" in report
+    else:
+        table = report.split("## Synchronisation")[1].split("## Variantes")[0]
+        assert table.count("| nan | nan | nan |") == 5
+    assert "corrélation nulle aux décalages ±1" not in report
+    assert "**décalage d'horaire**" not in report
