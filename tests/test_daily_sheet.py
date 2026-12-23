@@ -181,7 +181,83 @@ def test_fixing_not_yet_published_is_not_used(tmp_path):
     r = row(t, I30, "portage 1 mois")
     assert np.isnan(r["valeur"]) and "pas encore publié (prévu le 2026-12-17)" in r["mention"]
     assert "2026-10" in row(t, "dernier HICPxT")["element"]
-    assert row(t, "prochain définitif, 2026-11")["valeur"] == 0  # la date seule va à minuit : le 17/12, 0 h
+    assert row(t, "prochain définitif, 2026-11")["valeur"] == 1
+
+
+def public_copy_without(month: str, path):
+    lines = D.Z.FIXINGS.read_text().splitlines(keepends=True)
+    kept = [x for x in lines if not x.startswith(f"HICPXT_EA,{month},2015=100,")]
+    assert len(kept) < len(lines)
+    path.write_text("".join(kept))
+    return path
+
+
+def test_base_change_needs_the_twelve_months_of_2025(tmp_path):
+    asof, data = pd.Timestamp("2026-03-23 09:00", tz=D.PARIS), make_raw("2026-03-20")
+    assert row(D.sheet(asof, data), I30, "portage 1 mois")["valeur"] == pytest.approx(5.753169, abs=1e-6)
+    t = D.sheet(asof, data, public_copy_without("2025-06", tmp_path / "f.csv"))
+    # Le portage lit décembre 2025 (base 2015) et février 2026 (base 2025) ; le pilier lit décembre et janvier.
+    for r in (row(t, I30, "portage 1 mois"), row(t, "pilier ZC synthétique 5 ans")):
+        assert np.isnan(r["valeur"]) and "vide" in r["mention"] and "2025-06" in r["mention"]
+    assert "2025-06" in row(t, I30, "points morts")["mention"]  # saisonnalité arrêtée avant le raccord
+
+
+def test_carry_inside_one_base_does_not_need_the_link(tmp_path):
+    # Décembre 2026 : le portage ne lit que septembre à novembre 2026, tous en base 2025.
+    t = D.sheet(MORNING, make_raw(), public_copy_without("2025-06", tmp_path / "f.csv"))
+    full = D.sheet(MORNING, make_raw())
+    assert row(t, I30, "portage 1 mois")["valeur"] == pytest.approx(row(full, I30, "portage 1 mois")["valeur"])
+
+
+def test_levels_do_not_read_a_future_fixing(tmp_path):
+    asof = pd.Timestamp("2025-11-25 09:00", tz=D.PARIS)
+    text = D.Z.FIXINGS.read_text()
+    assert "HICPXT_EA,2025-12,2015=100,128.89," in text
+    (tmp_path / "f.csv").write_text(text.replace("HICPXT_EA,2025-12,2015=100,128.89,", "HICPXT_EA,2025-12,2015=100,999,"))
+    fix = D.published_fixings(asof)[0]
+    pd.testing.assert_series_equal(D.published_fixings(asof, tmp_path / "f.csv")[0], fix)
+    assert fix[pd.Timestamp("2025-10-01")] == 129.07  # base d'origine
+
+
+def test_complete_fixings_match_the_curve_module():
+    fix = D.published_fixings(pd.Timestamp("2026-12-22 08:00", tz=D.PARIS))[0]
+    pd.testing.assert_series_equal(fix, D.Z.load_fixings()[fix.index], check_freq=False)
+
+
+def test_a_bare_date_stays_on_that_day(tmp_path):
+    asof = D.parse_asof("2026-12-31")
+    assert asof.date().isoformat() == "2026-12-31"
+    assert asof < pd.Timestamp("2027-01-01", tz=D.PARIS) <= asof + pd.Timedelta(seconds=1)
+    assert D.last_due(asof).date().isoformat() == "2026-12-30"  # le prix du 31 paraît à minuit, borne exclue
+    # Novembre sans date de publication : réputé connu le 1er janvier, pas le 31 décembre.
+    path = write_fixings(tmp_path / "f.csv")
+    path.write_text(path.read_text().replace("2026-12-18T10:00:00Z", ""))
+    t = D.sheet(asof, make_raw("2026-12-31"), path)
+    assert row(t, "facteur de décembre")["valeur"] == pytest.approx(SEASON[11], abs=1e-6)
+    assert "2026-10" in row(t, "dernier HICPxT")["element"]
+
+
+def test_days_to_a_release_across_the_clock_change(tmp_path):
+    t = D.sheet(pd.Timestamp("2026-03-28 08:00", tz=D.PARIS), make_raw("2026-03-27"))
+    assert row(t, "prochain flash, 2026-03")["valeur"] == 3  # du 28 au 31 mars, heure d'été le 29
+
+
+def test_fitted_curves_say_which_fixing_is_missing(raw, tmp_path):
+    t = D.sheet(MORNING, raw, write_fixings(tmp_path / "f.csv", drop=("2026-10", "2026-11")))
+    curves = t[t["element"].str.startswith("courbe ajustée")]
+    assert len(curves) == 4
+    assert curves["mention"].str.contains("saisonnalité sans ce mois : fixing 2026-10").all()
+
+
+def test_ecb_rows_in_any_order(raw, fixings, fiche):
+    pd.testing.assert_frame_equal(D.sheet(MORNING, {**raw, "ecb_sv": raw["ecb_sv"][::-1]}, fixings), fiche)
+
+
+def test_no_common_ecb_day_is_printed_empty(raw, monkeypatch, capsys):
+    none = {**raw, "ecb_sv": raw["ecb_sv"].assign(date=pd.Timestamp("2020-01-02")).head(1)}
+    monkeypatch.setattr(D, "load_raw", lambda refresh: none)
+    assert D.main(["--asof", "2026-12-22T08:00"]) == 0
+    assert "vide : aucune date commune" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("asof, bbk, ecb, estr", [

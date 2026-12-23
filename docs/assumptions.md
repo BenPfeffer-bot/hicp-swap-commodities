@@ -138,10 +138,11 @@ Code : `src/linker_rv.py`, commande `python -m src.linker_rv screen` après `bre
 
 Code : `src/daily_sheet.py`, commande `python -m src.daily_sheet --refresh`. Choix de module : `docs/adr/0004-daily-sheet-module.md`.
 
-- Date de référence : un instant avec fuseau, heure de Paris. Une date seule va jusqu'à la fin de ce jour.
+- Date de référence : un instant avec fuseau, heure de Paris. Une date seule va jusqu'à minuit, exclu : les prix de ce jour, réputés parus à minuit, n'y sont pas.
 - Donnée du jour d connue : prix et courbe Bundesbank, à minuit le lendemain (mesuré le 2026-12-23 à 00 h 08 : prix de la veille déjà servis) ; €STR, à 8 h le jour TARGET suivant ; courbe BCE, vers 12 h le jour TARGET suivant ; fixing HICPxT, à `published_on`, ou le 1er de m+2 si cette date manque.
 - En retard : dernière donnée antérieure au dernier jour TARGET clos. L'€STR et la courbe BCE le sont chaque matin par construction ; la mention dit alors « délai normal ».
 - Fixings : premières publications de `vendor/iice`, dans `b_sa` et `be_ns` aussi. S'il manque le dernier mois réputé connu, les titres gardent une valeur, dont la mention dit que la saisonnalité est estimée sans lui ; les piliers sont vides.
+- Changement de base : tant qu'aucun fixing 2026 n'est paru, les niveaux restent en base 2015. Ensuite le raccord demande les douze mois de 2025 publiés. S'il en manque un, la saisonnalité s'arrête à 2025-12, les piliers sont vides, et le portage l'est aussi s'il lit les deux bases ; la mention donne le mois manquant.
 - Limites : les sources de prix ne gardent pas leurs versions, donc une cotation corrigée après coup entre dans une fiche passée ; le calendrier est la copie actuelle, pas celle de la date de référence.
 - Facteur du mois : 100·ln S du mois civil de la date de référence (`seasonal_logs`, 5 ans), et sa variation sur un mois. Effet sur un titre : `b_sa` − `b_raw`, en bp.
 
