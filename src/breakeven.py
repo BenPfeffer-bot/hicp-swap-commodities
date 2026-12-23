@@ -385,6 +385,7 @@ BONDS = {
 L1_TENORS = {10: "2015-01-02", 5: "2018-04-16"}  # tenor -> début de la cible
 OUT_START = "2012-03-22"                           # 1re cotation BBSSY
 SV_COLS = ["B0", "B1", "B2", "B3", "T1", "T2"]
+ECB_MAX_INCOMPLETE_DAYS = 5
 T2_SWITCH = pd.Timestamp("2014-10-06")             # Bunds : règlement T+3 avant, T+2 après (CSDR)
 MIN_SETTLED_DAYS = 180
 
@@ -435,11 +436,23 @@ def _fetch_bbk_sv() -> pd.DataFrame:
 
 def _fetch_ecb_sv() -> pd.DataFrame:
     names = {"BETA0": "B0", "BETA1": "B1", "BETA2": "B2", "BETA3": "B3", "TAU1": "T1", "TAU2": "T2"}
-    cols = {}
-    for k, c in names.items():
-        df = _ecb_csv(ECB_YC.format(key=f"B.U2.EUR.4F.G_N_A.SV_C_YM.{k}"))
-        cols[c] = df.set_index(pd.to_datetime(df["TIME_PERIOD"]))["OBS_VALUE"].astype(float)
-    return pd.DataFrame(cols).dropna().rename_axis("date").reset_index()
+    key = "B.U2.EUR.4F.G_N_A.SV_C_YM." + "+".join(names)
+    try:
+        df = _ecb_csv(ECB_YC.format(key=key), detail="dataonly")
+        df["date"] = pd.to_datetime(df["TIME_PERIOD"])
+        fresh = df.pivot(index="date", columns="DATA_TYPE_FM", values="OBS_VALUE")
+        fresh = fresh.rename(columns=names)[SV_COLS].astype(float).rename_axis(columns=None)
+    except (KeyError, ValueError) as e:
+        raise RuntimeError("ecb_sv : réponse invalide ou série manquante") from e
+    complete = np.isfinite(fresh.to_numpy()).all(axis=1)
+    incomplete = (~complete).sum()
+    if incomplete > ECB_MAX_INCOMPLETE_DAYS:
+        raise RuntimeError(f"ecb_sv : {incomplete} journées incomplètes sur {len(fresh)} dates reçues")
+    if incomplete:
+        print(f"ecb_sv : journées incomplètes retirées : {incomplete}")
+    if not complete.any() or fresh.index.isna().any():
+        raise RuntimeError("ecb_sv : courbe vide ou date invalide")
+    return fresh[complete].reset_index()
 
 
 def cmd_fetch(refresh: bool = False) -> int:
