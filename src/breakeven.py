@@ -632,6 +632,12 @@ PRICE_TOL = 0.05    # points de prix : |ISMA(KCP) - REN| x durée résiduelle
 YIELD_TOL_BP = 2.0  # et écart de rendement > 2 bp => cotation incohérente (exclue)
 
 
+def _wide_quotes(linkers: pd.DataFrame) -> pd.DataFrame:
+    """Une ligne par (date, isin), colonnes KCP et REN toujours présentes, même si aucune cotation n'en porte."""
+    w = linkers.pivot_table(index=["date", "isin"], columns="item", values="value")
+    return w.reindex(columns=["KCP", "REN"]).reset_index()
+
+
 def quote_consistency(linkers: pd.DataFrame) -> pd.DataFrame:
     """Compare le rendement ISMA recalculé depuis le prix clean (KCP) au rendement publié (REN).
 
@@ -640,7 +646,7 @@ def quote_consistency(linkers: pd.DataFrame) -> pd.DataFrame:
     Écart converti en points de prix (× durée résiduelle) pour ne pas pénaliser les titres
     proches de l'échéance, dont le rendement est très sensible à l'arrondi du prix.
     """
-    w = linkers.pivot_table(index=["date", "isin"], columns="item", values="value").reset_index().dropna()
+    w = _wide_quotes(linkers).dropna()
     rows = []
     for r in w.itertuples(index=False):
         mat = pd.Timestamp(BONDS[r.isin]["maturity"])
@@ -650,7 +656,7 @@ def quote_consistency(linkers: pd.DataFrame) -> pd.DataFrame:
         err = isma_yield(r.isin, s, r.KCP) - r.REN
         resid = (mat - r.date).days / 365.25
         rows.append({"date": r.date, "isin": r.isin, "err_bp": err * 100, "price_err": abs(err) * resid})
-    out = pd.DataFrame(rows)
+    out = pd.DataFrame(rows, columns=["date", "isin", "err_bp", "price_err"])
     # REN publié à 0,01 % avant 2024 (arrondi jusqu'à 0,5 bp) : il faut les deux conditions.
     out["ok"] = ~((out["err_bp"].abs() > YIELD_TOL_BP) & (out["price_err"] > PRICE_TOL))
     return out
@@ -660,7 +666,7 @@ def bond_level(raw: dict[str, pd.DataFrame],
                known: Callable[[pd.Timestamp], pd.Timestamp] = last_known_month) -> pd.DataFrame:
     """Une ligne par (date, isin) : rendement réel, contrôle ISMA, points morts par titre.
     `known` : dernier mois HICPxT connu un jour de négociation."""
-    lk = raw["linkers"].pivot_table(index=["date", "isin"], columns="item", values="value").reset_index()
+    lk = _wide_quotes(raw["linkers"])
     lk = lk.dropna(subset=["KCP"])
     qc = quote_consistency(raw["linkers"])
     bad = set(map(tuple, qc.loc[~qc["ok"], ["date", "isin"]].itertuples(index=False)))
@@ -997,7 +1003,7 @@ def fit_ns_day(bonds: list[dict], lam: float, lam2: float | None = None, weights
 def _ns_day_inputs(raw: dict[str, pd.DataFrame],
                    known: Callable[[pd.Timestamp], pd.Timestamp] = last_known_month) -> dict[pd.Timestamp, list[dict]]:
     """Titres retenus par jour : mêmes filtres que `bond_level` (cotations cohérentes, ≥ 6 mois, courbe BBK du jour)."""
-    lk = raw["linkers"].pivot_table(index=["date", "isin"], columns="item", values="value").reset_index()
+    lk = _wide_quotes(raw["linkers"])
     lk = lk.dropna(subset=["KCP"])
     qc = quote_consistency(raw["linkers"])
     bad = set(map(tuple, qc.loc[~qc["ok"], ["date", "isin"]].itertuples(index=False)))

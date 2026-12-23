@@ -379,17 +379,49 @@ def test_a_late_fixing_does_not_reach_the_signal_of_its_release_day(tmp_path):
 
 
 def test_lambda_is_estimated_with_the_cautious_rule_on_the_day_shown(monkeypatch):
-    d, data, metas = pd.Timestamp("2025-09-23"), make_raw("2025-09-23"), []
+    d, data, calls = pd.Timestamp("2025-09-23"), make_raw("2025-09-23"), []
     data["linkers"] = pd.concat([quotes([d], [i], r) for i, r in zip((I26, I30, I33, I46), (1.10, 1.15, 1.19, 1.25))])
     build_ns = B.build_ns
 
-    def spy(*a, **k):
-        out = build_ns(*a, **k)
-        metas.append(out[2])
+    def spy(raw, *a, **k):
+        out = build_ns(raw, *a, **k)
+        calls.append((raw, out[2]["lam"]))
         return out
     monkeypatch.setattr(B, "build_ns", spy)
     D.sheet(D.parse_asof("2025-09-24T13:00"), data)
-    assert metas[0]["lam"] == pytest.approx(0.517295, abs=1e-6)
+    used, lam = calls[0]
+    # λ recalculé ici : l'optimiseur ne donne pas les mêmes décimales sur toutes les machines.
+    cautious, shown = (B.prefit_lambda(B._ns_day_inputs(used, lambda _, m=m: pd.Timestamp(m)))["lam"].iloc[-1]
+                       for m in ("2025-07-01", "2025-08-01"))
+    assert lam == pytest.approx(cautious, abs=1e-9)
+    assert abs(cautious - shown) > 0.01
+
+
+def without(raw, item, day="2026-12-21"):
+    lk = raw["linkers"]
+    return {**raw, "linkers": lk[(lk["date"] != day) | ~lk["item"].isin([item] if isinstance(item, str) else item)]}
+
+
+def test_a_day_without_published_yields_keeps_its_values(raw, fixings):
+    asof = D.parse_asof("2026-12-22T13:00")
+    pd.testing.assert_frame_equal(D.sheet(asof, without(raw, "REN"), fixings), D.sheet(asof, raw, fixings))
+
+
+def test_a_day_without_prices_is_a_day_without_quotes(raw, fixings):
+    asof = D.parse_asof("2026-12-22T13:00")
+    t = D.sheet(asof, without(raw, "KCP"), fixings)
+    assert len(t) == 23 and row(t, I30, "points morts")["date"].date().isoformat() == "2026-12-18"
+    pd.testing.assert_frame_equal(t, D.sheet(asof, without(raw, ["KCP", "REN"]), fixings))
+
+
+@pytest.mark.parametrize("item", ["REN", "KCP", ["KCP", "REN"]])
+def test_the_displayed_rule_accepts_an_incomplete_day(item, raw, fixings):
+    fix = D.published_fixings(MORNING, fixings)[0]
+    data = {**without(raw, item), "hicpxt": pd.DataFrame({"month": fix.index, "hicpxt": fix.to_numpy()})}
+    day = pd.DatetimeIndex(["2026-12-21"])
+    out = B.build_ns(data, day, verbose=False, known_out=B.last_known_month)[0]
+    pd.testing.assert_frame_equal(out, B.build_ns(data, day, verbose=False)[0])
+    assert out["be_ns"].isna().all() == (item != "REN")
 
 
 def test_before_eleven_on_the_release_day_the_fixing_is_unknown(tmp_path):
