@@ -397,6 +397,9 @@ def test_lambda_is_estimated_with_the_cautious_rule_on_the_day_shown(monkeypatch
     assert abs(cautious - shown) > 0.01
 
 
+UNCHECKED = "prix non contrôlé : rendement publié absent"
+
+
 def without(raw, item, day="2026-12-21"):
     lk = raw["linkers"]
     return {**raw, "linkers": lk[(lk["date"] != day) | ~lk["item"].isin([item] if isinstance(item, str) else item)]}
@@ -404,7 +407,30 @@ def without(raw, item, day="2026-12-21"):
 
 def test_a_day_without_published_yields_keeps_its_values(raw, fixings):
     asof = D.parse_asof("2026-12-22T13:00")
-    pd.testing.assert_frame_equal(D.sheet(asof, without(raw, "REN"), fixings), D.sheet(asof, raw, fixings))
+    t, full = D.sheet(asof, without(raw, "REN"), fixings), D.sheet(asof, raw, fixings)
+    pd.testing.assert_frame_equal(t.drop(columns="mention"), full.drop(columns="mention"))
+    said = t["mention"].str.contains(UNCHECKED)
+    assert said.equals(t["bloc"].isin(["points morts", "portage 1 mois"]))
+    assert not full["mention"].str.contains(UNCHECKED).any()
+
+
+def test_one_bond_without_its_published_yield_is_named(raw, fixings):
+    lk = raw["linkers"]
+    gone = (lk["date"] == "2026-12-21") & (lk["isin"] == I30) & (lk["item"] == "REN")
+    t = D.sheet(MORNING, {**raw, "linkers": lk[~gone]}, fixings)
+    said = t["mention"].str.contains(UNCHECKED)
+    # À 8 h, la courbe au nominal BCE date du 18 : ses prix sont contrôlés.
+    assert set(t.loc[said, "element"]) == {f"Bund€i 2030 {I30}", "courbe ajustée 5 ans", "courbe ajustée 10 ans",
+                                           *(f"pilier ZC synthétique {p} ans" for p in D.Z.PILLARS)}
+    assert UNCHECKED in row(t, I30, "points morts")["mention"] and UNCHECKED in row(t, I30, "portage 1 mois")["mention"]
+
+
+def test_an_inconsistent_quote_is_still_excluded(raw, fixings):
+    lk = raw["linkers"].copy()
+    lk.loc[(lk["date"] == "2026-12-21") & (lk["isin"] == I30) & (lk["item"] == "REN"), "value"] += 1
+    t = D.sheet(MORNING, {**raw, "linkers": lk}, fixings)
+    assert row(t, I30, "points morts")["date"].date().isoformat() == "2026-12-18"
+    assert not t["mention"].str.contains(UNCHECKED).any()
 
 
 def test_a_day_without_prices_is_a_day_without_quotes(raw, fixings):

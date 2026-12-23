@@ -33,6 +33,7 @@ MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "ao�
           "décembre")
 PRICES = "Bundesbank BBSSY, BBSIS"
 FIXINGS = "Eurostat HICPxT (HICPXT_EA.csv)"
+UNCHECKED = "prix non contrôlé : rendement publié absent"
 
 
 def last_due(asof: pd.Timestamp, hour: int = 0) -> pd.Timestamp:
@@ -167,6 +168,10 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
     today = B.bond_level({**raw, "linkers": raw["linkers"][raw["linkers"]["date"].isin(shown)]}, known)
     level = pd.concat([bl[~bl["date"].isin(shown)], today], ignore_index=True)
     bonds = level[level["isin"].isin(alive)].sort_values("date").groupby("isin").tail(1).sort_values("resid_y")
+
+    def unchecked(x: pd.Timestamp) -> str:
+        return UNCHECKED if level.loc[level["date"] == x, "ren"].isna().any() else ""
+
     label = {i: f"Bund€i {B.BONDS[i]['maturity'][:4]} {i}" for i in alive}
 
     # 1. points morts
@@ -176,7 +181,8 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
         level_m, signal_m = known(r.date), cautious(r.date)
         months_used = "" if level_m == signal_m else f"niveau avec {level_m:%Y-%m}, signal avec {signal_m:%Y-%m}"
         add("points morts", label[r.isin], r.b_sa, "% continu", r.date, PRICES,
-            note(late(r.date, asof, "linkers"), seasonal_gap(r.date), months_used if np.isfinite(z) else "signal indisponible"),
+            note(late(r.date, asof, "linkers"), UNCHECKED if pd.isna(r.ren) else "", seasonal_gap(r.date),
+                 months_used if np.isfinite(z) else "signal indisponible"),
             z=z, signal=L.signal(z) or "neutre" if np.isfinite(z) else "")
     ns = B.build_ns(raw, pd.DatetimeIndex([d, e]).dropna().unique(), verbose=False, known=cautious,
                     known_out=known)[0].set_index(["date", "tenor"])
@@ -184,12 +190,12 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
     for T in sorted(B.L1_TENORS):
         v = ns.loc[(d, f"{T}y"), "be_ns"]
         add("points morts", f"courbe ajustée {T} ans", v, "% annuel", d, PRICES,
-            note(late(d, asof, "bbk_sv"), seasonal_gap(d), "" if np.isfinite(v) else no_fit))
+            note(late(d, asof, "bbk_sv"), unchecked(d), seasonal_gap(d), "" if np.isfinite(v) else no_fit))
     for T in sorted(B.L1_TENORS):
         v = np.nan if pd.isna(e) else ns.loc[(e, f"{T}y"), "be_ns_ecb"]
         add("points morts", f"courbe ajustée {T} ans, nominal BCE", v, "% annuel", e, "BCE YC, Bundesbank BBSSY",
             "vide : aucune date commune à la courbe BCE et aux cotations" if pd.isna(e)
-            else note(late(e, asof, "ecb_sv"), seasonal_gap(e), "" if np.isfinite(v) else no_fit))
+            else note(late(e, asof, "ecb_sv"), unchecked(e), seasonal_gap(e), "" if np.isfinite(v) else no_fit))
     cp = Z.cash_pillars(level).tail(1)
     d = cp["date"].iloc[0] if len(cp) else d
     zc = Z.build(cp, fix, known=known).set_index("series_id")["value"]
@@ -200,7 +206,7 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
         reason = "" if np.isfinite(v) else "vide : " + (", ".join(gaps) or "piliers ou saisonnalité incomplets")
         flat = "extrapolé à plat, hors des titres cotés" if zc.get(f"extrap_synth_hicpxt_{p}y") == 1 else ""
         add("points morts", f"pilier ZC synthétique {p} ans", v, "% annuel", d, f"{PRICES} ; {FIXINGS}",
-            note(late(d, asof, "linkers"), reason, flat))
+            note(late(d, asof, "linkers"), unchecked(d), reason, flat))
 
     # 2. portage
     clean = raw["linkers"][raw["linkers"]["item"] == "KCP"].set_index(["date", "isin"])["value"]
@@ -217,7 +223,7 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
             except KeyError as ex:
                 detail = f"vide : {why_missing(ex.args[0], cal, asof)}"
         add("portage 1 mois", label[r.isin], bp, "bp de rendement réel", r.date,
-            f"{PRICES} ; {FIXINGS} ; €STR BCE (approxime le repo)", note(late(r.date, asof, "linkers"), detail))
+            f"{PRICES} ; {FIXINGS} ; €STR BCE (approxime le repo)", note(late(r.date, asof, "linkers"), UNCHECKED if pd.isna(r.ren) else "", detail))
 
     # 3. saisonnalité
     d = bl["date"].max()
