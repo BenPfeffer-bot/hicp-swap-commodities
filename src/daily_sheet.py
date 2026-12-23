@@ -56,8 +56,8 @@ def note(*parts: str) -> str:
 
 def published_fixings(asof: pd.Timestamp, path: Path = Z.FIXINGS) -> tuple[pd.Series, pd.DataFrame]:
     """(fixings parus à asof sur une seule base, leur ligne d'origine : base, value, at).
-    Avant le premier fixing 2026, la base 2015 d'origine. Ensuite le raccord de `zc_curve.load_fixings` si les douze mois
-    de 2025 sont parus ; sinon la série s'arrête à 2025-12, les niveaux 2026 n'étant pas comparables.
+    Avant le premier fixing 2026, la base 2015 d'origine ; ensuite le raccord de `zc_curve.load_fixings`.
+    ValueError si un mois manque entre le premier et le dernier paru : la copie est abîmée.
     Sans `published_on`, un mois m est réputé paru le 1er de m+2, comme dans `breakeven.last_known_month`."""
     f = pd.read_csv(path, dtype=str)
     f = f[(f["vintage"] == "final") & (f["revision"] == "0")]
@@ -66,14 +66,13 @@ def published_fixings(asof: pd.Timestamp, path: Path = Z.FIXINGS) -> tuple[pd.Se
     rule = pd.Series(f.index + pd.DateOffset(months=2), index=f.index).dt.tz_localize(PARIS)
     f["at"] = pd.to_datetime(f["published_on"], utc=True).dt.tz_convert(PARIS).fillna(rule)
     f = f.loc[f["at"] <= asof, ["base", "value", "at"]]
-    spliced = Z.load_fixings(path)
-    if f["base"].nunique() == 2 and not missing_2025(f):
-        return spliced[spliced.index.isin(f.index)], f
-    return f.loc[f.index < Z.REBASE_MONTH, "value"].astype(float), f
-
-
-def missing_2025(origin: pd.DataFrame) -> list[pd.Timestamp]:
-    return [m for m in pd.date_range("2025-01-01", "2025-12-01", freq="MS") if m not in origin.index]
+    holes = pd.date_range(f.index[0], f.index[-1], freq="MS").difference(f.index)
+    if len(holes):
+        raise ValueError(f"{path.name} : mois manquants dans l'historique : {', '.join(holes.strftime('%Y-%m'))}")
+    if f.index[-1] < Z.REBASE_MONTH:
+        return f["value"].astype(float), f
+    fix = Z.load_fixings(path)
+    return fix[fix.index.isin(f.index)], f
 
 
 def load_calendar(path: Path = CALENDAR) -> pd.DataFrame:
@@ -137,15 +136,9 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
         rows.append({"bloc": bloc, "element": element, "valeur": valeur, "unite": unite, "date": date,
                      "source": source, "mention": mention, **kw})
 
-    def why(m: pd.Timestamp) -> str:
-        if m not in origin.index:
-            return why_missing(m, cal, asof)
-        holes = ", ".join(why_missing(x, cal, asof) for x in missing_2025(origin))
-        return f"fixing {m:%Y-%m} non raccordé à l'autre base ({holes})"
-
     def seasonal_gap(d: pd.Timestamp) -> str:
         m = B.last_known_month(d)
-        return "" if m in fix.index else f"saisonnalité sans ce mois : {why(m)}"
+        return "" if m in fix.index else f"saisonnalité sans ce mois : {why_missing(m, cal, asof)}"
 
     alive = [i for i, (_, last) in B._bond_lives(bl).items() if last >= last_due(asof)]
     bonds = bl[bl["isin"].isin(alive)].sort_values("date").groupby("isin").tail(1).sort_values("resid_y")
@@ -175,7 +168,7 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
     d = cp["date"].iloc[0] if len(cp) else d
     zc = Z.build(cp, fix).set_index("series_id")["value"]
     known = B.last_known_month(d)
-    gaps = [why(m) for m in (known - pd.DateOffset(months=1), known) if m not in fix.index]
+    gaps = [why_missing(m, cal, asof) for m in (known - pd.DateOffset(months=1), known) if m not in fix.index]
     for p in Z.PILLARS:
         v = zc.get(f"zc_synth_hicpxt_{p}y", np.nan)
         reason = "" if np.isfinite(v) else "vide : " + (", ".join(gaps) or "piliers ou saisonnalité incomplets")
@@ -185,8 +178,6 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
 
     # 2. portage
     clean = raw["linkers"][raw["linkers"]["item"] == "KCP"].set_index(["date", "isin"])["value"]
-    # Sans raccord, le portage reste calculable si tous ses fixings sont dans la dernière base.
-    levels = origin.loc[origin["base"] == origin["base"].iloc[-1], "value"].astype(float) if missing_2025(origin) else fix
     rate = raw["estr"].sort_values("date").tail(1)
     for r in bonds.itertuples(index=False):
         bp, detail = np.nan, "vide : aucun taux €STR"
@@ -194,11 +185,11 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
             r_pct, r_day = rate["value"].iloc[0], rate["date"].iloc[0]
             stale = late(r_day, asof, "estr")
             try:
-                bp, price, h = carry(r.isin, r.date, clean[r.date, r.isin], r_pct, levels)
+                bp, price, h = carry(r.isin, r.date, clean[r.date, r.isin], r_pct, fix)
                 detail = note(f"en prix {price:+.3f}, horizon {h.date()}, €STR {r_pct:.3f} % du {r_day.date()}",
                               stale and f"€STR {stale}")
             except KeyError as ex:
-                detail = f"vide : {why(ex.args[0])}"
+                detail = f"vide : {why_missing(ex.args[0], cal, asof)}"
         add("portage 1 mois", label[r.isin], bp, "bp de rendement réel", r.date,
             f"{PRICES} ; {FIXINGS} ; €STR BCE (approxime le repo)", note(late(r.date, asof, "linkers"), detail))
 

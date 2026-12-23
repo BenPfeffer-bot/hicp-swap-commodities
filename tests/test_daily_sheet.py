@@ -184,29 +184,43 @@ def test_fixing_not_yet_published_is_not_used(tmp_path):
     assert row(t, "prochain définitif, 2026-11")["valeur"] == 1
 
 
-def public_copy_without(month: str, path):
-    lines = D.Z.FIXINGS.read_text().splitlines(keepends=True)
-    kept = [x for x in lines if not x.startswith(f"HICPXT_EA,{month},2015=100,")]
-    assert len(kept) < len(lines)
-    path.write_text("".join(kept))
+def copy_without(text: str, path):
+    path.write_text("".join(x for x in D.Z.FIXINGS.read_text().splitlines(keepends=True) if text not in x))
     return path
 
 
-def test_base_change_needs_the_twelve_months_of_2025(tmp_path):
-    asof, data = pd.Timestamp("2026-03-23 09:00", tz=D.PARIS), make_raw("2026-03-20")
-    assert row(D.sheet(asof, data), I30, "portage 1 mois")["valeur"] == pytest.approx(5.753169, abs=1e-6)
-    t = D.sheet(asof, data, public_copy_without("2025-06", tmp_path / "f.csv"))
-    # Le portage lit décembre 2025 (base 2015) et février 2026 (base 2025) ; le pilier lit décembre et janvier.
-    for r in (row(t, I30, "portage 1 mois"), row(t, "pilier ZC synthétique 5 ans")):
-        assert np.isnan(r["valeur"]) and "vide" in r["mention"] and "2025-06" in r["mention"]
-    assert "2025-06" in row(t, I30, "points morts")["mention"]  # saisonnalité arrêtée avant le raccord
+@pytest.mark.parametrize("asof, last", [("2026-03-23T09:00", "2026-03-20"), ("2026-02-26T10:00", "2026-02-25")])
+def test_a_hole_in_the_fixings_is_an_error(asof, last, tmp_path, monkeypatch, capsys):
+    path = copy_without(",2025-06,2015=100,", tmp_path / "f.csv")
+    with pytest.raises(ValueError, match="2025-06"):
+        D.sheet(D.parse_asof(asof), make_raw(last), path)
+    monkeypatch.setattr(D, "load_raw", lambda refresh: make_raw(last))
+    monkeypatch.setattr(D.sheet, "__defaults__", (path, D.CALENDAR))
+    assert D.main(["--asof", asof]) == 1
+    out = capsys.readouterr()
+    assert out.out == "" and "2025-06" in out.err
 
 
-def test_carry_inside_one_base_does_not_need_the_link(tmp_path):
-    # Décembre 2026 : le portage ne lit que septembre à novembre 2026, tous en base 2025.
-    t = D.sheet(MORNING, make_raw(), public_copy_without("2025-06", tmp_path / "f.csv"))
-    full = D.sheet(MORNING, make_raw())
-    assert row(t, I30, "portage 1 mois")["valeur"] == pytest.approx(row(full, I30, "portage 1 mois")["valeur"])
+def test_the_vendored_copy_has_no_hole():
+    fix = D.published_fixings(pd.Timestamp.now(D.PARIS))[0]
+    assert list(fix.index) == list(pd.date_range(fix.index[0], fix.index[-1], freq="MS"))
+
+
+def test_every_value_is_there_just_after_the_first_2026_fixing():
+    t = D.sheet(D.parse_asof("2026-02-26T10:00"), make_raw("2026-02-25"))
+    assert t["valeur"].notna().all() and t["element"].str.startswith("pilier").sum() == 4
+
+
+def test_old_prices_read_the_fixings_across_the_base_change():
+    r = row(D.sheet(D.parse_asof("2026-02-25T12:00"), make_raw("2026-01-21")), I30, "portage 1 mois")
+    assert r["valeur"] == pytest.approx(-2.008626, abs=1e-6)
+    assert "EN RETARD : dernière donnée 2026-01-21" in r["mention"]
+
+
+def test_a_copy_with_only_the_2015_base_is_enough_before_2026(tmp_path):
+    asof, data = D.parse_asof("2025-12-10T08:00"), make_raw("2025-12-09")
+    path = copy_without(",2025=100,", tmp_path / "f.csv")
+    pd.testing.assert_frame_equal(D.sheet(asof, data, path), D.sheet(asof, data))
 
 
 def test_levels_do_not_read_a_future_fixing(tmp_path):
@@ -217,11 +231,6 @@ def test_levels_do_not_read_a_future_fixing(tmp_path):
     fix = D.published_fixings(asof)[0]
     pd.testing.assert_series_equal(D.published_fixings(asof, tmp_path / "f.csv")[0], fix)
     assert fix[pd.Timestamp("2025-10-01")] == 129.07  # base d'origine
-
-
-def test_complete_fixings_match_the_curve_module():
-    fix = D.published_fixings(pd.Timestamp("2026-12-22 08:00", tz=D.PARIS))[0]
-    pd.testing.assert_series_equal(fix, D.Z.load_fixings()[fix.index], check_freq=False)
 
 
 def test_a_bare_date_stays_on_that_day(tmp_path):
