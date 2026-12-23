@@ -200,7 +200,7 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
             else note(late(e, asof, "ecb_sv"), unchecked(v, no_yield[level["date"] == e].any()), seasonal_gap(e), "" if np.isfinite(v) else no_fit))
     cp = Z.cash_pillars(level).tail(1)
     # Même interpolation sur 1 (rendement absent) ou 0 : poids des prix non contrôlés dans chaque pilier.
-    weight = Z.cash_pillars(level.assign(b_sa=no_yield.astype(float))).tail(1)
+    weight = Z.cash_pillars(level.assign(b_sa=no_yield.astype(float).where(level["b_sa"].notna()))).tail(1)
     d = cp["date"].iloc[0] if len(cp) else d
     zc = Z.build(cp, fix, known=known).set_index("series_id")["value"]
     needed = pd.date_range(B.last_known_month(d) - pd.DateOffset(months=1), known(d), freq="MS")
