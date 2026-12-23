@@ -8,11 +8,11 @@ Les taux nominaux (courbe Bund et spreads pays, valeur relative Bund, futures, a
 
 ## Résultats (données jusqu'au 2026-11-27)
 
-> À recalculer : ces chiffres datent d'avant la correction du 2026-12-23 de la courbe nominale Bundesbank (point mort trop haut, en médiane annuelle, de 2,4 à 5 bp depuis 2023 et de moins de 0,3 bp de 2015 à 2021). Effet sur ces résultats non mesuré ; voir `docs/assumptions.md`, « Point mort (breakeven) ».
+> Statistiques in-sample, recalculées le 2026-12-23 sur le même échantillon après la correction de la courbe nominale Bundesbank ; aucune conclusion ne change de sens. La prévision (ML gelé) date d'avant cette correction et n'a pas été refaite. Détail : `docs/assumptions.md`, « Point mort (breakeven) ».
 
-- **Brent** : +1 % ≈ +0,4 bp de point mort 10y, en hebdo comme en journalier une fois corrigé le décalage des clôtures (Dimson : 0,13 → 0,38 bp ; les cotations Bundesbank sont relevées en cours de journée). Plus fort sur le 5y (0,60). Même ordre de grandeur que les points morts américains (US 10y 0,43, US 5y 0,64) : l'euro n'est pas moins sensible au pétrole.
+- **Brent** : +1 % ≈ +0,4 bp de point mort 10y, en hebdo comme en journalier une fois corrigé le décalage des clôtures (Dimson : 0,13 → 0,38 bp ; les cotations Bundesbank sont relevées en cours de journée). Plus fort sur le 5y (0,59). Même ordre de grandeur que les points morts américains (US 10y 0,43, US 5y 0,64) : l'euro n'est pas moins sensible au pétrole.
 - **Contrôles** (point mort US de la veille, taux nominal, EURUSD, VIX) : le coefficient tombe à ≈ 0,2 bp, borne basse puisque ces contrôles portent une partie du même choc. Pas de régime 2021-2023 plus fort ni d'asymétrie hausse/baisse robustes.
-- **Publications macro** (17 indicateurs, surprise = écart à un AR ; flashs HICP EA en vraie valeur flash depuis 2018-03) : aucun effet détectable sur le 10y après correction de Holm ; l'échantillon ne voit pas d'effet inférieur à ≈ 1,3 bp par écart-type de surprise.
+- **Publications macro** (17 indicateurs, surprise = écart à un AR ; flashs HICP EA en vraie valeur flash depuis 2018-03) : aucun effet détectable sur le 10y après correction de Holm (sans elle, un indicateur sur 17 passe juste sous 5 % sur [−1,+1] : flash France, p 0,04998) ; l'échantillon ne voit pas d'effet inférieur à ≈ 1,3 bp par écart-type de surprise.
 - **Prévision** (17 modèles dont ridge, lasso, elastic net, forêts, LightGBM, SVR, MLP, Markov-switching, ECM/VECM, stacking ; walk-forward ; Model Confidence Set) : aucun modèle ne bat la marche aléatoire, à 1, 5, 21 jours ni en hebdo. Audit indépendant : pas de fuite. Historique des essais : `reports/ml/JOURNAL.md`.
 
 Détails : `reports/stats/summary_v2.md`, `reports/ml/summary_v2.md`, hypothèses dans `docs/assumptions.md`.
