@@ -479,3 +479,18 @@ def test_before_eleven_on_the_release_day_the_fixing_is_unknown(tmp_path):
     t = D.sheet(asof, data, write_fixings(tmp_path / "a.csv"))
     assert "2026-10" in row(t, "dernier HICPxT")["element"]
     pd.testing.assert_frame_equal(D.sheet(asof, data, bump_november(write_fixings(tmp_path / "b.csv"), 5)), t)
+
+
+def test_pillar_note_uses_the_last_day_with_complete_levels(raw, fixings, monkeypatch):
+    bond_level = B.bond_level
+
+    def missing_level(data, known):
+        levels = bond_level(data, known)
+        levels.loc[(levels["date"] == "2026-12-21") & (levels["isin"] == I30), "b_sa"] = np.nan
+        return levels
+
+    monkeypatch.setattr(B, "bond_level", missing_level)
+    pillar = row(D.sheet(MORNING, no_yield(raw, I30), fixings), "pilier ZC synthétique 2 ans")
+    assert pillar["date"] == pd.Timestamp("2026-12-18", tz=D.PARIS)
+    assert np.isfinite(pillar["valeur"])
+    assert UNCHECKED not in pillar["mention"]
