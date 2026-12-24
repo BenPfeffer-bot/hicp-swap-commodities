@@ -564,7 +564,10 @@ def last_known_month(trade: pd.Timestamp) -> pd.Timestamp:
     return (trade.to_period("M") - 2).to_timestamp()
 
 
-def seasonal_logs(hicp: pd.Series, last: pd.Timestamp, years: int = 5) -> pd.Series:
+_SEASONAL_YEARS = 5
+
+
+def seasonal_logs(hicp: pd.Series, last: pd.Timestamp, years: int = _SEASONAL_YEARS) -> pd.Series:
     """ln S(mois calendaire 1..12), estimé sur les `years` dernières années connues à `last`.
 
     Moyenne par mois calendaire des Δln m/m, centrée (somme nulle), cumulée puis centrée.
@@ -626,9 +629,9 @@ class _MissingRawFiles(SystemExit):
 
 
 def _load_raw() -> dict[str, pd.DataFrame]:
-    missing = [str(p.relative_to(ROOT)) for p in RAW_FILES.values() if not p.exists()]
+    missing = [str(p.relative_to(ROOT)) for p in RAW_FILES.values() if not p.exists() or not p.stat().st_size]
     if missing:
-        raise _MissingRawFiles(f"fichiers bruts manquants (lancer `fetch`) : {missing}")
+        raise _MissingRawFiles(f"fichiers bruts manquants ou vides (lancer `fetch`) : {missing}")
     return {k: pd.read_parquet(p) for k, p in RAW_FILES.items()}
 
 
@@ -850,17 +853,39 @@ def cmd_build() -> int:
 
 
 # ---------------------------------------------------------------- diagnose
+def _missing_pricing_inputs(raw: dict[str, pd.DataFrame]) -> list[str]:
+    quotes = raw["linkers"]
+    prices = quotes.loc[(quotes["item"] == "KCP") & quotes["value"].notna(), "date"]
+    dates = prices[prices.isin(raw["bbk_sv"]["date"])].drop_duplicates()
+    required = {month for last in dates.map(last_known_month).unique()
+                for month in pd.date_range(last - pd.DateOffset(years=_SEASONAL_YEARS), last, freq="MS")}
+    hicp = raw["hicpxt"]
+    missing = sorted(required.difference(hicp.loc[hicp["hicpxt"].notna(), "month"]))
+    issues = []
+    if missing:
+        issues.append("mois HICPxT Eurostat manquants (" + ", ".join(f"{m:%Y-%m}" for m in missing) + ")")
+    for key in ("bbk_sv", "ecb_sv"):
+        rates = raw[key]
+        if rates.loc[rates["date"].isin(dates), SV_COLS].isna().any().any():
+            issues.append(f"paramètres de taux incomplets dans {RAW_FILES[key].name}")
+    return issues
+
+
 def _seasonality_comparison() -> list[str]:
     from src import zc_curve as Z
 
     lines = ["", "## HICPxT et saisonnalité des piliers ZC synthétiques", ""]
     try:
         raw = _load_raw()
-    except (_MissingRawFiles, FileNotFoundError) as exc:
+        fix = Z.load_fixings()
+    except (_MissingRawFiles, FileNotFoundError, Z._MissingFixings) as exc:
         return lines + [f"Comparaison indisponible, {exc}"]
+    issues = _missing_pricing_inputs(raw)
+    if issues:
+        return lines + ["Comparaison indisponible, " + ", ".join(issues) + "."]
 
     pillars = {f"zc_synth_hicpxt_{p}y": p for p in Z.PILLARS}
-    curve = Z._curve_from_raw(raw, Z.load_fixings())
+    curve = Z._curve_from_raw(raw, fix)
     strict = Z.strict_curve(raw)
     current = curve[curve["series_id"].isin(pillars)].dropna(subset=["value"])
     strict = strict[strict["series_id"].isin(pillars)].dropna(subset=["value"])

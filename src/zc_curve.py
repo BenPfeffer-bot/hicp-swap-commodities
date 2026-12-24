@@ -39,6 +39,10 @@ PREFIXES = {"hicpxt_zc_synth_curve": ("zc_", "index_", "extrap_"), "hicpxt_zc_sy
             "hicpxt_zc_synth_carry": ("carry1m_",)}
 
 
+class _MissingFixings(ValueError):
+    """The source lacks the series needed to splice the two index bases."""
+
+
 def load_fixings(path: Path = FIXINGS, strict: bool = False) -> pd.Series:
     """Fixings HICPxT publiés en premier (final, révision 0), indexés par 1er du mois, exprimés en base 2025=100.
 
@@ -46,6 +50,8 @@ def load_fixings(path: Path = FIXINGS, strict: bool = False) -> pd.Series:
     facteur constant (100 / moyenne 2025), qui ne change ni les variations mensuelles ni les ratios.
     `strict` : seulement les mois dont la date de publication (`published_on`) est connue.
     """
+    if not path.stat().st_size:
+        raise _MissingFixings(f"fichier vide {path.name}")
     f = pd.read_csv(path, dtype=str)
     f = f[(f["vintage"] == "final") & (f["revision"] == "0")]
     by_base = {b: pd.Series(g["value"].astype(float).to_numpy(), index=pd.PeriodIndex(g["ref_month"], freq="M")
@@ -53,8 +59,12 @@ def load_fixings(path: Path = FIXINGS, strict: bool = False) -> pd.Series:
     for b, s in by_base.items():
         if s.index.duplicated().any():
             raise ValueError(f"{path.name} : plusieurs fixings révision 0 pour un même mois en base {b}")
+    if not {"2015=100", "2025=100"} <= by_base.keys():
+        raise _MissingFixings(f"base de fixings manquante dans {path.name}")
     old, new = by_base["2015=100"], by_base["2025=100"]
     old = old[old.index < REBASE_MONTH]
+    if 2025 not in old.index.year:
+        raise _MissingFixings(f"année de raccord manquante dans {path.name}")
     out = pd.concat([old * 100 / old["2025"].mean(), new[new.index >= REBASE_MONTH]])
     if strict:
         dated = set(f.dropna(subset=["published_on"])[["base", "ref_month"]].itertuples(index=False, name=None))

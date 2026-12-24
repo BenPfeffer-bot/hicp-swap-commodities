@@ -117,3 +117,86 @@ def test_diagnose_propagates_unreadable_cache_errors(reference, monkeypatch):
     monkeypatch.setattr(B, "_load_raw", unreadable)
     with pytest.raises(PermissionError, match="cache unavailable"):
         B.cmd_diagnose()
+
+
+def test_diagnose_reports_stale_eurostat_after_quotes_advance(reference):
+    raw = B._load_raw()
+    quotes = raw["linkers"]
+    raw["linkers"] = quotes[quotes["date"] < "2019-04-01"]
+    raw["hicpxt"] = raw["hicpxt"][raw["hicpxt"]["month"] <= "2019-01-01"]
+    bl = B.bond_level(raw)
+    bl.to_parquet(B.REPORT_DIR / "bond_level.parquet")
+    B.interpolate_tenors(bl, pd.DatetimeIndex(bl["date"].unique())).to_parquet(B.PROCESSED)
+    assert B.cmd_diagnose() == 0
+    before = B.DIAGNOSE_MD.read_bytes().partition(b"\n## HICPxT")[0]
+
+    raw["linkers"] = quotes
+    assert B.cmd_diagnose() == 0
+    original, _, section = B.DIAGNOSE_MD.read_bytes().partition(b"\n## HICPxT")
+    assert original == before
+    assert b"Eurostat" in section and b"2019-02" in section
+
+
+@pytest.mark.parametrize("holes", [["2019-01"], ["2016-12", "2018-03"], ["2014-04"]])
+def test_diagnose_names_interior_holes_in_eurostat_seasonality(reference, holes):
+    raw = B._load_raw()
+    h = raw["hicpxt"]
+    raw["hicpxt"] = h[~h["month"].isin(pd.to_datetime(holes))]
+    assert B.cmd_diagnose() == 0
+    section = B.DIAGNOSE_MD.read_text().split("## HICPxT")[1]
+    assert all(month in section for month in holes)
+    assert "| 1y |" not in section
+
+
+@pytest.mark.parametrize("source", ["hicpxt", "bbk_sv", "ecb_sv"])
+def test_diagnose_keeps_report_with_empty_index_or_missing_rate(reference, source):
+    raw = B._load_raw()
+    if source == "hicpxt":
+        raw[source] = raw[source].iloc[:0]
+    else:
+        raw[source] = raw[source].assign(B0=float("nan"))
+    assert B.cmd_diagnose() == 0
+    assert "Comparaison indisponible" in B.DIAGNOSE_MD.read_text()
+
+
+@pytest.mark.parametrize("case", ["missing", "empty", "no_rows", "no_rebase_year"])
+def test_diagnose_keeps_report_without_iice_data(reference, tmp_path, monkeypatch, case):
+    path = tmp_path / "HICPXT_EA.csv"
+    if case == "empty":
+        path.touch()
+    elif case == "no_rows":
+        path.write_text(Z.FIXINGS.read_text().splitlines()[0])
+    elif case == "no_rebase_year":
+        f = pd.read_csv(Z.FIXINGS)
+        f[~f["ref_month"].str.startswith("2025-")].to_csv(path, index=False)
+    load = Z.load_fixings
+    monkeypatch.setattr(Z, "load_fixings", lambda strict=False: load(path, strict))
+    assert B.cmd_diagnose() == 0
+    assert path.name in B.DIAGNOSE_MD.read_text()
+
+
+def test_diagnose_does_not_hide_unrelated_calculation_errors(reference, monkeypatch):
+    def broken(raw):
+        raise KeyError("pricing error")
+
+    monkeypatch.setattr(B, "bond_level", broken)
+    with pytest.raises(KeyError, match="pricing error"):
+        B.cmd_diagnose()
+
+
+def test_diagnose_names_a_zero_byte_parquet(reference, monkeypatch, load_raw=B._load_raw):
+    path = B.ROOT / "hicpxt_ea.parquet"
+    path.touch()
+    monkeypatch.setattr(B, "_load_raw", load_raw)
+    monkeypatch.setattr(B, "RAW_FILES", {"hicpxt": path})
+    assert B.cmd_diagnose() == 0
+    assert path.name in B.DIAGNOSE_MD.read_text()
+
+
+def test_diagnose_does_not_require_fixings_after_the_last_priced_quote(reference):
+    raw = B._load_raw()
+    raw["bbk_sv"] = raw["bbk_sv"].iloc[:-1]
+    h = raw["hicpxt"]
+    raw["hicpxt"] = h[(h["month"] >= "2011-12-01") & (h["month"] <= "2019-01-01")]
+    assert B.cmd_diagnose() == 0
+    assert "| 1y | 3 | 1 |" in B.DIAGNOSE_MD.read_text()
