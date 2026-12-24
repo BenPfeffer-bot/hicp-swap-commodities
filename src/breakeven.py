@@ -621,10 +621,14 @@ def adjust(b_raw: float, settle: pd.Timestamp, maturity: pd.Timestamp, trade: pd
 
 
 # ---------------------------------------------------------------- build
+class _MissingRawFiles(SystemExit):
+    """The build requires the raw cache, but the original diagnostic can run without it."""
+
+
 def _load_raw() -> dict[str, pd.DataFrame]:
     missing = [str(p.relative_to(ROOT)) for p in RAW_FILES.values() if not p.exists()]
     if missing:
-        raise SystemExit(f"fichiers bruts manquants (lancer `fetch`) : {missing}")
+        raise _MissingRawFiles(f"fichiers bruts manquants (lancer `fetch`) : {missing}")
     return {k: pd.read_parquet(p) for k, p in RAW_FILES.items()}
 
 
@@ -846,34 +850,42 @@ def cmd_build() -> int:
 
 
 # ---------------------------------------------------------------- diagnose
-def _seasonality_comparison(bl: pd.DataFrame) -> list[str]:
+def _seasonality_comparison() -> list[str]:
     from src import zc_curve as Z
 
+    lines = ["", "## HICPxT et saisonnalité des piliers ZC synthétiques", ""]
+    try:
+        raw = _load_raw()
+    except (_MissingRawFiles, FileNotFoundError) as exc:
+        return lines + [f"Comparaison indisponible, {exc}"]
+
     pillars = {f"zc_synth_hicpxt_{p}y": p for p in Z.PILLARS}
-    current = Z.build(Z.cash_pillars(bl), Z.load_fixings())
-    strict = Z.strict_curve(_load_raw())
-    current = current[current["series_id"].isin(pillars)].dropna(subset=["value"])
+    curve = Z._curve_from_raw(raw, Z.load_fixings())
+    strict = Z.strict_curve(raw)
+    current = curve[curve["series_id"].isin(pillars)].dropna(subset=["value"])
     strict = strict[strict["series_id"].isin(pillars)].dropna(subset=["value"])
     gaps = Z.strict_gap(current, strict)
     common = current.merge(strict, on=["date", "series_id"], suffixes=("", "_strict"), validate="one_to_one")
-    lines = ["", "## HICPxT et saisonnalité des piliers ZC synthétiques", "",
+    lines += ["Les deux courbes utilisent les mêmes cotations du cache actuel. "
              "La référence utilise la série Eurostat révisée. La version stricte ne retient que les premières "
              "publications d’iice dont la date est connue. L’écart mêle ce changement de série et des fenêtres "
              "de saisonnalité plus courtes en début d’historique.", "",
              "Les niveaux moyens et les écarts portent sur les dates communes à chaque maturité. "
              "Les absences comptent les dates de la référence sans valeur stricte. Écart = stricte − actuelle.", "",
-             "| Pilier | Dates communes | Stricte absente | Actuelle (%) | Stricte (%) | Écart moyen (pb) | Écart absolu médian (pb) |",
-             "|---|---:|---:|---:|---:|---:|---:|"]
+             "| Pilier | Dates communes | Stricte absente | Actuelle (%) | Stricte (%) | Écart moyen (pb) | Écart absolu médian (pb) | Part extrapolée à plat |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|"]
     for sid, p in pillars.items():
         pair = common[common["series_id"] == sid]
         missing = (current["series_id"] == sid).sum() - len(pair)
         row = f"| {p}y | {len(pair)} | {missing} |"
         if pair.empty:
-            lines.append(row + " — | — | — | — |")
+            lines.append(row + " — | — | — | — | — |")
         else:
             gap = gaps.loc[sid]
+            flags = curve["series_id"] == f"extrap_synth_hicpxt_{p}y"
+            extrap = curve.loc[flags & curve["date"].isin(pair["date"]), "value"].mean()
             lines.append(f"{row} {pair['value'].mean():.4f} | {pair['value_strict'].mean():.4f} | "
-                         f"{gap['moyen']:+.1f} | {gap['médiane |·|']:.1f} |")
+                         f"{gap['moyen']:+.1f} | {gap['médiane |·|']:.1f} | {extrap:.1%} |")
     return lines
 
 
@@ -933,7 +945,7 @@ def cmd_diagnose() -> int:
               f"{be[be['tenor'] == '10y']['bracket_gap_y'].dropna().iloc[-1]:.0f} ans), plutôt qu'entre deux titres proches de 10 ans. "
               "Les analyses journalières sont à recouper en hebdomadaire (corrélation des Δ avec le contrôle ECB : "
               f"{s10['corr_ecb']:.2f} en journalier)."]
-    lines += _seasonality_comparison(bl)
+    lines += _seasonality_comparison()
     DIAGNOSE_MD.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 0

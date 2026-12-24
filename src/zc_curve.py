@@ -145,6 +145,15 @@ def index_ratios(long: pd.DataFrame, fix: pd.Series) -> pd.DataFrame:
     return long.assign(value=long["value"].where(~long["series_id"].str.startswith("index_"), long["value"] / i_base))
 
 
+def _curve_from_raw(raw: dict[str, pd.DataFrame], fix: pd.Series) -> pd.DataFrame:
+    bl = B.bond_level(raw)
+    if not bl.empty:
+        curve = build(cash_pillars(bl), fix)
+        if not curve.empty:
+            return curve
+    return pd.DataFrame({"date": raw["linkers"]["date"].iloc[:0], "series_id": "", "value": np.nan})
+
+
 def strict_curve(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """Contrôle : la même courbe avec les seuls fixings datés, dans la saisonnalité de b_sa (à la place de la série
     Eurostat courante, sans dates) comme dans celle de la courbe. Commence quand douze variations sont connues ; indices en rapport à I_B."""
@@ -158,10 +167,9 @@ def strict_curve(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
         except ValueError:
             eligible &= L != last
     linkers = raw["linkers"][eligible]
-    if linkers.empty:
-        return pd.DataFrame({"date": linkers["date"], "series_id": "", "value": np.nan})
     hicpxt = pd.DataFrame({"month": fix.index, "hicpxt": fix.to_numpy()})
-    return index_ratios(build(cash_pillars(B.bond_level({**raw, "linkers": linkers, "hicpxt": hicpxt})), fix), fix)
+    curve = _curve_from_raw({**raw, "linkers": linkers, "hicpxt": hicpxt}, fix)
+    return index_ratios(curve, fix)
 
 
 def strict_gap(normal: pd.DataFrame, strict: pd.DataFrame) -> pd.DataFrame:
@@ -230,6 +238,9 @@ def cmd_strict() -> int:
         print(f"absent : {BOND_LEVEL.relative_to(B.ROOT)} — lancer `python -m src.breakeven build`", file=sys.stderr)
         return 1
     strict = strict_curve(B._load_raw())
+    if strict.empty:
+        print("Aucune date stricte disponible.")
+        return 0
     fix = load_fixings()
     t = strict_gap(index_ratios(build(cash_pillars(pd.read_parquet(BOND_LEVEL)), fix), fix), strict)
     print(f"strict − normal (bp), {strict['date'].min().date()} → {strict['date'].max().date()}\n")

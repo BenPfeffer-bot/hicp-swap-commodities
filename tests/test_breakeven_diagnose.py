@@ -62,3 +62,58 @@ def test_diagnose_counts_missing_strict_dates(reference, monkeypatch, start, cou
     report = B.DIAGNOSE_MD.read_text()
     for p in Z.PILLARS:
         assert f"| {p}y | {counts} |" in report
+
+
+def test_diagnose_reprices_both_curves_after_a_cache_refresh(reference):
+    raw = B._load_raw()
+    raw["bbk_sv"] = raw["bbk_sv"].assign(B0=raw["bbk_sv"]["B0"] + 1)
+    assert B.cmd_diagnose() == 0
+    row = next(line for line in B.DIAGNOSE_MD.read_text().splitlines() if line.startswith("| 1y |"))
+    assert "| +12.8 |" in row
+
+
+@pytest.mark.parametrize("missing", ["nominal", "second_linker"])
+def test_no_strict_pillars_after_quote_filters(reference, monkeypatch, capsys, missing):
+    raw = B._load_raw()
+    if missing == "nominal":
+        raw["bbk_sv"] = raw["bbk_sv"].iloc[:-1]
+    else:
+        quotes = raw["linkers"]
+        raw["linkers"] = quotes[(quotes["date"] < quotes["date"].max()) | (quotes["isin"] == quotes["isin"].iloc[0])]
+    dated, full = Z.load_fixings(strict=True)["2018-02":], Z.load_fixings()
+    monkeypatch.setattr(Z, "load_fixings", lambda strict=False: dated if strict else full)
+    monkeypatch.setattr(Z, "BOND_LEVEL", B.REPORT_DIR / "bond_level.parquet")
+
+    assert B.cmd_diagnose() == 0
+    report = B.DIAGNOSE_MD.read_text()
+    for p in Z.PILLARS:
+        assert f"| {p}y | 0 | 4 | — | — | — | — | — |" in report
+    capsys.readouterr()
+    assert Z.cmd_strict() == 0
+    assert capsys.readouterr().out.strip() == "Aucune date stricte disponible."
+
+
+def test_diagnose_keeps_original_report_when_a_raw_file_is_missing(reference, monkeypatch, load_raw=B._load_raw):
+    monkeypatch.setattr(B, "_load_raw", load_raw)
+    monkeypatch.setattr(B, "RAW_FILES", {"hicpxt": B.ROOT / "data/raw/linkers/hicpxt_ea.parquet"})
+    assert B.cmd_diagnose() == 0
+    original, _, section = B.DIAGNOSE_MD.read_bytes().partition(b"\n## HICPxT")
+    assert hashlib.sha256(original).hexdigest() == "2bc5c671e8e3a65e30b99555c4bde9fab97a07ad140c313c21b4f8d2a1569b7b"
+    assert b"data/raw/linkers/hicpxt_ea.parquet" in section
+
+
+def test_diagnose_measures_flat_extrapolation_only_on_common_dates(reference):
+    assert B.cmd_diagnose() == 0
+    rows = B.DIAGNOSE_MD.read_text().split("## HICPxT")[1].splitlines()
+    assert [row.split("|")[-2].strip() for row in rows if row.startswith("| ") and "y |" in row] == [
+        "100.0%", "100.0%", "0.0%", "0.0%",
+    ]
+
+
+def test_diagnose_propagates_unreadable_cache_errors(reference, monkeypatch):
+    def unreadable():
+        raise PermissionError("cache unavailable")
+
+    monkeypatch.setattr(B, "_load_raw", unreadable)
+    with pytest.raises(PermissionError, match="cache unavailable"):
+        B.cmd_diagnose()
