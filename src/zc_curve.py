@@ -150,7 +150,16 @@ def strict_curve(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     Eurostat courante, sans dates) comme dans celle de la courbe. Commence quand douze variations sont connues ; indices en rapport à I_B."""
     fix = load_fixings(strict=True)
     L = raw["linkers"]["date"].map(B.last_known_month)
-    linkers = raw["linkers"][(L >= fix.index[0] + pd.DateOffset(months=12)) & L.isin(fix.index)]
+    base = L - pd.DateOffset(months=1)
+    eligible = L.isin(fix.index) & base.isin(fix.index)
+    for last in L[eligible].unique():
+        try:
+            B.seasonal_logs(fix, last)
+        except ValueError:
+            eligible &= L != last
+    linkers = raw["linkers"][eligible]
+    if linkers.empty:
+        return pd.DataFrame({"date": linkers["date"], "series_id": "", "value": np.nan})
     hicpxt = pd.DataFrame({"month": fix.index, "hicpxt": fix.to_numpy()})
     return index_ratios(build(cash_pillars(B.bond_level({**raw, "linkers": linkers, "hicpxt": hicpxt})), fix), fix)
 
