@@ -39,6 +39,10 @@ PREFIXES = {"hicpxt_zc_synth_curve": ("zc_", "index_", "extrap_"), "hicpxt_zc_sy
             "hicpxt_zc_synth_carry": ("carry1m_",)}
 
 
+class _MissingFixings(ValueError):
+    """The source lacks the series needed to splice the two index bases."""
+
+
 def load_fixings(path: Path = FIXINGS, strict: bool = False) -> pd.Series:
     """Fixings HICPxT publiés en premier (final, révision 0), indexés par 1er du mois, exprimés en base 2025=100.
 
@@ -46,6 +50,8 @@ def load_fixings(path: Path = FIXINGS, strict: bool = False) -> pd.Series:
     facteur constant (100 / moyenne 2025), qui ne change ni les variations mensuelles ni les ratios.
     `strict` : seulement les mois dont la date de publication (`published_on`) est connue.
     """
+    if not path.stat().st_size:
+        raise _MissingFixings(f"fichier vide {path.name}")
     f = pd.read_csv(path, dtype=str)
     f = f[(f["vintage"] == "final") & (f["revision"] == "0")]
     by_base = {b: pd.Series(g["value"].astype(float).to_numpy(), index=pd.PeriodIndex(g["ref_month"], freq="M")
@@ -53,8 +59,12 @@ def load_fixings(path: Path = FIXINGS, strict: bool = False) -> pd.Series:
     for b, s in by_base.items():
         if s.index.duplicated().any():
             raise ValueError(f"{path.name} : plusieurs fixings révision 0 pour un même mois en base {b}")
+    if not {"2015=100", "2025=100"} <= by_base.keys():
+        raise _MissingFixings(f"base de fixings manquante dans {path.name}")
     old, new = by_base["2015=100"], by_base["2025=100"]
     old = old[old.index < REBASE_MONTH]
+    if 2025 not in old.index.year:
+        raise _MissingFixings(f"année de raccord manquante dans {path.name}")
     out = pd.concat([old * 100 / old["2025"].mean(), new[new.index >= REBASE_MONTH]])
     if strict:
         dated = set(f.dropna(subset=["published_on"])[["base", "ref_month"]].itertuples(index=False, name=None))
@@ -145,14 +155,31 @@ def index_ratios(long: pd.DataFrame, fix: pd.Series) -> pd.DataFrame:
     return long.assign(value=long["value"].where(~long["series_id"].str.startswith("index_"), long["value"] / i_base))
 
 
+def _curve_from_raw(raw: dict[str, pd.DataFrame], fix: pd.Series) -> pd.DataFrame:
+    bl = B.bond_level(raw)
+    if not bl.empty:
+        curve = build(cash_pillars(bl), fix)
+        if not curve.empty:
+            return curve
+    return pd.DataFrame({"date": raw["linkers"]["date"].iloc[:0], "series_id": "", "value": np.nan})
+
+
 def strict_curve(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """Contrôle : la même courbe avec les seuls fixings datés, dans la saisonnalité de b_sa (à la place de la série
     Eurostat courante, sans dates) comme dans celle de la courbe. Commence quand douze variations sont connues ; indices en rapport à I_B."""
     fix = load_fixings(strict=True)
     L = raw["linkers"]["date"].map(B.last_known_month)
-    linkers = raw["linkers"][(L >= fix.index[0] + pd.DateOffset(months=12)) & L.isin(fix.index)]
+    base = L - pd.DateOffset(months=1)
+    eligible = L.isin(fix.index) & base.isin(fix.index)
+    for last in L[eligible].unique():
+        try:
+            B.seasonal_logs(fix, last)
+        except ValueError:
+            eligible &= L != last
+    linkers = raw["linkers"][eligible]
     hicpxt = pd.DataFrame({"month": fix.index, "hicpxt": fix.to_numpy()})
-    return index_ratios(build(cash_pillars(B.bond_level({**raw, "linkers": linkers, "hicpxt": hicpxt})), fix), fix)
+    curve = _curve_from_raw({**raw, "linkers": linkers, "hicpxt": hicpxt}, fix)
+    return index_ratios(curve, fix)
 
 
 def strict_gap(normal: pd.DataFrame, strict: pd.DataFrame) -> pd.DataFrame:
@@ -221,6 +248,9 @@ def cmd_strict() -> int:
         print(f"absent : {BOND_LEVEL.relative_to(B.ROOT)} — lancer `python -m src.breakeven build`", file=sys.stderr)
         return 1
     strict = strict_curve(B._load_raw())
+    if strict.empty:
+        print("Aucune date stricte disponible.")
+        return 0
     fix = load_fixings()
     t = strict_gap(index_ratios(build(cash_pillars(pd.read_parquet(BOND_LEVEL)), fix), fix), strict)
     print(f"strict − normal (bp), {strict['date'].min().date()} → {strict['date'].max().date()}\n")
