@@ -16,7 +16,7 @@ import pandas as pd
 
 from src import breakeven as B
 
-VENDOR = B.ROOT / "vendor"
+VENDOR = Path(__file__).resolve().parents[1] / "vendor"
 FIXINGS = VENDOR / "iice" / "HICPXT_EA.csv"
 # Base 2025=100 publiée à partir de 2026-01 ; avant, ses lignes « révision 0 » sont la série actuelle rebasée.
 REBASE_MONTH = pd.Timestamp("2026-01-01")

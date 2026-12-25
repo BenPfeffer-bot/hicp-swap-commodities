@@ -50,7 +50,7 @@ Taille : S ≤ ½ jour, M ≤ 2 jours, L > 2 jours.
 | R2 | Event study empilée (flash EA + nationaux) | moyenne | S-M | A9, A11 | 3 |
 | R3 | Surprise mesurée contre le nowcast d'inflation-trading-model | moyenne-haute | L | A8, D3 | 3 |
 | A12 | Petits doublons (`target_holidays`, `md_table`) | basse | S | A1 | 3 |
-| A13 | Dates finales exactes à la place de m+2 pour `be_zc_lag` | basse | S | — | 3, ou jamais |
+| A13 | Dates de première publication pour `be_zc_lag` quand le règlement requiert L+1 | basse | S | — | Fait le 2026-12-25 |
 | — | Event study intrajournalière, point mort FR/IT | ? | L | décisions D4, D5 | hors plan tant que Ben n'a pas tranché |
 
 ### A1 — Tests exécutables sans données (S)
@@ -126,7 +126,7 @@ Deux formes comparées :
 
 ### A12, A13 — Petite dette (S)
 - `target_holidays` : une seule définition (celle de `panel.py:59`, qui va jusqu'en 2035 ; celle de `data_macro.py:201` s'arrête en 2030). `md_table` : une seule (`stats.py:62`).
-- m+2 → dates finales exactes pour `be_zc_lag` : faible valeur, la cible n'en dépend pas. À ne faire que si `be_zc_lag` sert un jour.
+- A13 réalisé. L reste l'ancre m+2. Quand le règlement requiert L+1, les deux premières publications doivent partager la même base et précéder le jour de transaction à Berlin. Le [contrôle de saisonnalité](assumptions.md#point-mort-breakeven) exclut `be_zc_lag` des tests prédictifs.
 - Non retenu : renommer le package `src` ; supprimer `ml.py`/`stats.py` (ce sont les bibliothèques de la v2).
 
 ## 3. Ordre conseillé
@@ -135,7 +135,7 @@ Deux formes comparées :
 
 **Vague 2 — données (≈ 4-5 jours)** : A11 (sonde, à faire tôt car elle oriente R2) → A8 → A7 → A9 → A10. Fin de vague : chaque série a un seul propriétaire, chaque date de publication porte sa source (`rule`, `exact`, `verified`), et l'indexation est recoupée avec iice.
 
-**Vague 3 — recherche** : R1 dès la fin de A3 (son intérêt croît avec le temps, donc plus il démarre tôt, mieux c'est), puis R2, puis R3 si D3 le permet ; A12 au fil de l'eau ; A13 seulement si besoin.
+**Vague 3 — recherche** : R1 dès la fin de A3 (son intérêt croît avec le temps, donc plus il démarre tôt, mieux c'est), puis R2, puis R3 si D3 le permet ; A12 au fil de l'eau.
 
 ## 4. Décisions à prendre par Ben
 
