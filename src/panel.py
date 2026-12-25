@@ -174,9 +174,11 @@ def build_panel(end=None) -> pd.DataFrame:
         for c in ("be", "be_lag", "be_ecb", "be_gap"):
             cols[f"{c}_{t}"] = be[f"{c}_{t}"]
         cols[f"dbe_{t}"] = be[f"be_{t}"].diff() * 100.0  # bp
-        if f"lag_first_release_{t}" in be:
-            cols[f"lag_first_release_{t}"] = be[f"lag_first_release_{t}"]
         cols[f"dbe_lag_{t}"] = be[f"be_lag_{t}"].diff() * 100.0
+        if f"lag_first_release_{t}" in be:
+            recovered = be[f"lag_first_release_{t}"]
+            cols[f"lag_first_release_{t}"] = recovered
+            cols[f"dlag_first_release_{t}"] = (recovered | recovered.shift(1)).where(cols[f"dbe_lag_{t}"].notna())
         cols[f"dbe_ecb_{t}"] = be[f"be_ecb_{t}"].diff() * 100.0
         for c in ("be_ns", "be_ns_ecb"):
             if f"{c}_{t}" in be:
@@ -239,6 +241,7 @@ def column_groups(panel: pd.DataFrame) -> dict[str, list[str]]:
     groups = {
         "point mort (%, clôture t)": [c for c in panel if c.startswith(("be_",))],
         "lag récupéré sur premières publications": [c for c in panel if c.startswith("lag_first_release_")],
+        "variation utilisant un lag récupéré": [c for c in panel if c.startswith("dlag_first_release_")],
         "Δ point mort (bp, t−1→t)": [c for c in panel if c.startswith("dbe_")],
         "log-prix (ffill ≤ 3 j)": [c for c in panel if c.startswith("lp_")],
         "rendements log (t−1→t)": [c for c in panel if c.startswith("r_")],
@@ -289,6 +292,12 @@ def write_report(panel: pd.DataFrame) -> Path:
         "d'indexation ; `be_ecb_*` = contrôle sur la courbe BCE ; `be_gap_*` = écart (ans) entre les titres encadrants. "
         "Jamais forward-fillés.",
         "- `dbe_*` = be(t) − be(t−1) en bp ; NaN si l'un des deux jours manque.",
+        "- `lag_first_release_*` vaut vrai si le niveau du jour a été récupéré grâce aux premières publications. "
+        "`dlag_first_release_*` vaut vrai si le niveau du jour ou celui du jour TARGET précédent a été récupéré. "
+        "Chaque étiquette est absente quand la valeur correspondante manque.",
+        "- **Les champs `be_lag_*`, `dbe_lag_*`, `lag_first_release_*` et `dlag_first_release_*` sont exclus des tests prédictifs.** "
+        "La saisonnalité reste calculée sur la série révisée. Sur l'échantillon arrêté au 2026-12-23, "
+        "l'écart absolu maximal avec les premières publications atteint 1,843 pb à 10 ans, au-delà du seuil de 1 pb.",
         "- Prix : dernière observation datée ≤ t, forward-fill ≤ 3 jours ouvrés TARGET ; un prix coté un jour non "
         "TARGET sert au jour TARGET suivant. `lp_wti` NaN le 2020-04-20 (prix négatif). `r_*` = rendements log "
         "(non winsorisés : la winsorisation du TTF se fait dans l'analyse, car des quantiles plein échantillon "
