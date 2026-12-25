@@ -1357,8 +1357,9 @@ def cmd_diagnose_ns() -> int:
     for T, start in L1_TENORS.items():
         q = stats[T]
         g = be[(be["tenor"] == f"{T}y") & (be["date"] >= start)]
+        jumps = f"{q['jumps_ns']} / {q['jumps_zc']}" if q["n_all_d"] else "indisponible"
         lines.append(f"| {T}y | {q['days_common']} | {g['be_ns'].notna().mean():.1%} | {q['sd_ns']:.2f} | {q['sd_zc']:.2f} | "
-                     f"{q['jumps_ns']} / {q['jumps_zc']} | {q['gap_mean_bp']:+.1f} | {q['gap_sd_bp']:.1f} | {q['level_corr']:.3f} |")
+                     f"{jumps} | {q['gap_mean_bp']:+.1f} | {q['gap_sd_bp']:.1f} | {q['level_corr']:.3f} |")
     lines += ["", "Bruit sans référence à la BCE : autocorrélation d'ordre 1 des Δ journaliers (un bruit de mesure iid "
               "la tire vers −0,5 ; plus proche de 0 = moins de bruit) et corrélation directe des Δ `be_ns` / `be_zc`.", "",
               "| Tenor | Fenêtre | AC1 Δbe_ns | AC1 Δbe_zc | corr(Δbe_ns, Δbe_zc) |", "|---|---|---|---|---|"]
@@ -1432,7 +1433,10 @@ def cmd_diagnose_ns() -> int:
     lines += ["", "## Sauts journaliers de `be_ns` > 25 bp", ""]
     for T, start in L1_TENORS.items():
         g = be[(be["tenor"] == f"{T}y") & (be["date"] >= start)].set_index("date").sort_index()
-        dv = g["be_ns"].diff() * 100
+        dv = g["be_ns"].diff().dropna() * 100
+        if dv.empty:
+            lines.append(f"- {T}y : indisponible")
+            continue
         j = dv[dv.abs() > 25]
         lines.append(f"- {T}y : {len(j)} saut(s)" + ("" if j.empty else " — " + ", ".join(
             f"{d.date()} ({x:+.0f} bp)" for d, x in j.items())))
@@ -1459,7 +1463,10 @@ def cmd_diagnose_ns() -> int:
             details.append(f"écart de niveau {gap:+.1f} bp ({'✓' if passed else '✗'})")
         else:
             details.append("écart de niveau indisponible")
-        verdicts[T] = all(checks) if len(checks) == len(windows) + 1 else None
+        if not all(checks):
+            verdicts[T] = False
+        else:
+            verdicts[T] = True if len(checks) == len(windows) + 1 else None
         lines.append(f"- {T}y corr Δ jour " + ", ".join(details) + ".")
     lines += ["", "Lecture : `be_ns` et `be_ns_ecb` partagent la même courbe réelle ; leur corrélation ne mesure que le bruit "
               "relatif des deux courbes nominales à τ. corr(Δbe_ns, Δbe_zc_ecb) est le test le plus exigeant : courbe réelle "
@@ -1486,6 +1493,10 @@ def cmd_diagnose_ns() -> int:
         lines.extend(f"{i}. {text}" for i, text in enumerate(findings, 1))
     if all(verdict is False for verdict in verdicts.values()):
         lines += ["", "Recommandation : garder `be_zc` comme cible principale et utiliser `be_ns` comme robustesse."]
+    elif None in verdicts.values():
+        lines += ["", "Pas de recommandation en raison de données manquantes pour au moins une maturité."]
+    elif len(set(verdicts.values())) > 1:
+        lines += ["", "Pas de recommandation commune car les deux maturités donnent des résultats différents."]
     if timing_complete:
         lines += ["", "Pour les analyses journalières (stats L9), les cotations Bundesbank sont relevées en cours de "
                   "journée : un choc de clôture (Brent daté, marchés US) peut n'apparaître dans le point mort que "
