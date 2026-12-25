@@ -244,10 +244,12 @@ def cmd_iota() -> int:
 
 
 def cmd_strict() -> int:
-    raw = B._load_raw()
+    # Both curves use only Bundesbank rates. Skip the optional ECB pricing in bond_level.
+    raw = {**B._load_raw(), "ecb_sv": pd.DataFrame(columns=["date", *B.SV_COLS])}
     issues = B._missing_pricing_inputs(raw)
     if issues:
-        print("Comparaison indisponible, " + ", ".join(issues) + ".", file=sys.stderr)
+        print("Comparaison indisponible, " + ", ".join(issues) + ". Lancer `python -m src.breakeven fetch --refresh`.",
+              file=sys.stderr)
         return 1
     strict = strict_curve(raw)
     if strict.empty:

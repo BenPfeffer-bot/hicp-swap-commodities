@@ -87,6 +87,8 @@ Limites :
 
 ### Contrôle strict : fixings à date de publication connue
 
+Le contrôle recalcule les deux courbes à partir d'une seule lecture du cache brut, avec les mêmes cotations Bundesbank. Il refuse la comparaison si l'historique Eurostat nécessaire à la saisonnalité de la courbe normale est incomplet. Pour actualiser le cache, lancer `python -m src.breakeven fetch --refresh`.
+
 `python -m src.zc_curve strict` (n'écrit rien) refait la courbe avec les seuls fixings d'iice datés, dans la saisonnalité de la courbe et dans celle de `b_sa`, où ils remplacent la série Eurostat courante (révisée, sans dates). Tous ces fixings étaient parus avant le 1er du mois m+2 où la règle les utilise (un test le vérifie). La courbe stricte commence le 2017-03-01, quand douze variations sont connues ; sa fenêtre s'allonge ensuite jusqu'à 5 ans (`b_sa`) et 10 ans (courbe). Ses `index_*` sont en rapport à I_B, sans niveau : la moyenne 2025 du rebasage n'y entre pas, et aucune valeur ne dépend d'un fixing publié après sa date (un test le vérifie).
 
 Écart strict − normal, mesuré le 2026-12-23 sur 2 482 dates (2017-03-01 → 2026-12-22), en bp :
