@@ -244,15 +244,19 @@ def cmd_iota() -> int:
 
 
 def cmd_strict() -> int:
-    if not BOND_LEVEL.exists():
-        print(f"absent : {BOND_LEVEL.relative_to(B.ROOT)} — lancer `python -m src.breakeven build`", file=sys.stderr)
+    # Both curves use only Bundesbank rates. Skip the optional ECB pricing in bond_level.
+    raw = {**B._load_raw(), "ecb_sv": pd.DataFrame(columns=["date", *B.SV_COLS])}
+    issues = B._missing_pricing_inputs(raw)
+    if issues:
+        print("Comparaison indisponible, " + ", ".join(issues) + ". Lancer `python -m src.breakeven fetch --refresh`.",
+              file=sys.stderr)
         return 1
-    strict = strict_curve(B._load_raw())
+    strict = strict_curve(raw)
     if strict.empty:
         print("Aucune date stricte disponible.")
         return 0
     fix = load_fixings()
-    t = strict_gap(index_ratios(build(cash_pillars(pd.read_parquet(BOND_LEVEL)), fix), fix), strict)
+    t = strict_gap(index_ratios(_curve_from_raw(raw, fix), fix), strict)
     print(f"strict − normal (bp), {strict['date'].min().date()} → {strict['date'].max().date()}\n")
     print(t.round(2).to_string())
     return 0
