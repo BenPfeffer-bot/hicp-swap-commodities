@@ -1408,17 +1408,26 @@ def cmd_diagnose_ns() -> int:
     runs = [(name, base.merge(ns_breakeven(ns_curves(days, lm, l2, w), bbk, ecb, dates), on=["date", "tenor"]))
             for name, w, lm, l2 in variants]
     common = np.logical_and.reduce([v["be_ns"].notna() for _, v in runs])  # λ constant existe avant le premier λ calé
+    windows = {"all": "sur toute la période", "post2023": f"depuis le {POST_2023}"}
+    differences = {(T, window): [] for T in L1_TENORS for window in windows}
     for name, v in runs:
         v["be_ns"] = v["be_ns"].where(common)
         q10, q5 = ns_quality(v, 10, L1_TENORS[10]), ns_quality(v, 5, L1_TENORS[5])
+        for T, q in ((10, q10), (5, q5)):
+            for window in windows:
+                diff = q[f"ns_vs_nsecb_{window}_d"] - q[f"zc_vs_zcecb_{window}_d"]
+                if np.isfinite(diff):
+                    differences[T, window].append(diff)
         lines.append(f"| {name} | {q10['ns_vs_nsecb_all_d']:.3f} / {q10['ns_vs_nsecb_post2023_d']:.3f} | "
                      f"{q10['zc_vs_zcecb_all_d']:.3f} / {q10['zc_vs_zcecb_post2023_d']:.3f} | {q10['ns_vs_nsecb_all_w']:.3f} | "
                      f"{q5['ns_vs_nsecb_all_d']:.3f} / {q5['ns_vs_nsecb_post2023_d']:.3f} | "
                      f"{q5['zc_vs_zcecb_all_d']:.3f} / {q5['zc_vs_zcecb_post2023_d']:.3f} | {q10['sd_ns']:.2f} | {q10['gap_mean_bp']:+.1f} |")
     lines += ["", f"Jours communs à toutes les variantes : {q10['days_common']} en 10y, {q5['days_common']} en 5y "
               "(un jour sans `be_ns` dans une variante est retiré de toutes).", "",
-              "Aucune variante ne bat nettement `be_zc` en journalier : de 0,03 en dessous de la référence à 0,001 au-dessus. "
-              "La pondération et λ ne changent pas la conclusion.", ""]
+              "Écarts de corrélation journalière des variantes par rapport à `be_zc` (variante − référence)", ""]
+    for (T, window), diffs in differences.items():
+        span = f"de {min(diffs):+z.3f} à {max(diffs):+z.3f}" if diffs else "indisponible"
+        lines.append(f"- {T}y {windows[window]} {span} ({len(diffs)}/{len(runs)} variantes).")
     # sauts
     lines += ["", "## Sauts journaliers de `be_ns` > 25 bp", ""]
     for T, start in L1_TENORS.items():
@@ -1428,38 +1437,60 @@ def cmd_diagnose_ns() -> int:
         lines.append(f"- {T}y : {len(j)} saut(s)" + ("" if j.empty else " — " + ", ".join(
             f"{d.date()} ({x:+.0f} bp)" for d, x in j.items())))
     # critère L8
-    lines += ["", "## Critère L8", ""]
-    for T in L1_TENORS:
-        q = stats[T]
-        ok_all = q["ns_vs_nsecb_all_d"] > q["zc_vs_zcecb_all_d"]
-        ok_post = q["ns_vs_nsecb_post2023_d"] > q["zc_vs_zcecb_post2023_d"]
-        ok_gap = abs(q["gap_mean_bp"]) < 10
-        lines.append(f"- {T}y : corr Δ jour {q['ns_vs_nsecb_all_d']:.2f} vs {q['zc_vs_zcecb_all_d']:.2f} "
-                     f"({'✓' if ok_all else '✗'}), après 2023-04 {q['ns_vs_nsecb_post2023_d']:.2f} vs "
-                     f"{q['zc_vs_zcecb_post2023_d']:.2f} ({'✓' if ok_post else '✗'}), écart de niveau "
-                     f"{q['gap_mean_bp']:+.1f} bp ({'✓' if ok_gap else '✗'}).")
+    lines += ["", "## Critère L8", "",
+              "Avant arrondi, la corrélation journalière de `be_ns` avec son contrôle doit dépasser celle de `be_zc` "
+              "avec le sien sur les deux périodes. L'écart moyen de niveau doit être inférieur à 10 bp en valeur absolue.", ""]
+    verdicts = {}
+    for T, q in stats.items():
+        checks = []
+        details = []
+        for window, label in windows.items():
+            ns, zc = q[f"ns_vs_nsecb_{window}_d"], q[f"zc_vs_zcecb_{window}_d"]
+            if np.isfinite(ns) and np.isfinite(zc):
+                passed = ns > zc
+                checks.append(passed)
+                details.append(f"{label} {ns:.3f} vs {zc:.3f} ({'✓' if passed else '✗'})")
+            else:
+                details.append(f"{label} indisponible")
+        gap = q["gap_mean_bp"]
+        if np.isfinite(gap):
+            passed = abs(gap) < 10
+            checks.append(passed)
+            details.append(f"écart de niveau {gap:+.1f} bp ({'✓' if passed else '✗'})")
+        else:
+            details.append("écart de niveau indisponible")
+        verdicts[T] = all(checks) if len(checks) == len(windows) + 1 else None
+        lines.append(f"- {T}y corr Δ jour " + ", ".join(details) + ".")
     lines += ["", "Lecture : `be_ns` et `be_ns_ecb` partagent la même courbe réelle ; leur corrélation ne mesure que le bruit "
               "relatif des deux courbes nominales à τ. corr(Δbe_ns, Δbe_zc_ecb) est le test le plus exigeant : courbe réelle "
               "et nominale différentes.", "",
-              "## Conclusion", "",
-              "**Critère L8 non atteint** : en journalier, `be_ns` fait jeu égal avec `be_zc` contre le contrôle BCE "
-              "(à 0,01-0,03 près), sans le battre. Je n'ai pas tordu la méthode pour passer le critère. "
-              + ("Trois constats :" if timing_complete else "Deux constats :"),
-              "1. `be_ns` et `be_zc` sont presque la même série : corrélation des Δ journaliers ≈ 0,98, écart de niveau "
-              "< 2 bp en moyenne en 10y. Avec 3 à 5 titres et 3 facteurs, l'ajustement NS a 0 à 2 degrés de liberté. Il "
-              "lisse très peu (`ns_rmse_bp` médian ≈ 1 bp, 0 depuis 2025-10 avec 3 titres).",
-              "2. L'autocorrélation des Δ`be_zc` est ≈ 0 : on ne détecte pas de bruit de mesure iid dans `be_zc`. Il n'y a "
-              "donc pas de bruit de courbe réelle à filtrer."]
-    recommendation = ("Recommandation : garder `be_zc` comme cible principale et utiliser `be_ns` comme robustesse (point de "
-                      "courbe à 10 ans exacts, sans dépendre d'une paire de titres).")
+              "## Conclusion", ""]
+    for T, verdict in verdicts.items():
+        status = "non évaluable" if verdict is None else "atteint" if verdict else "non atteint"
+        lines.append(f"- {T}y **Critère L8 {status}**")
+    q = stats[10]
+    findings = []
+    if np.isfinite(q["ns_vs_zc_all_d"]) and np.isfinite(q["gap_mean_bp"]):
+        findings.append(f"`be_ns` et `be_zc` ont une corrélation des Δ journaliers de {q['ns_vs_zc_all_d']:.3f} "
+                        f"en 10y et un écart de niveau moyen de {q['gap_mean_bp']:+.1f} bp.")
+    if np.isfinite(q["ac1_zc_all"]):
+        findings.append(f"L'autocorrélation d'ordre 1 des Δ journaliers de `be_zc` en 10y vaut {q['ac1_zc_all']:.3f}.")
     if timing_complete:
-        lines += ["3. La corrélation de 0,5 avec le contrôle vient du **décalage d'horaire** entre la courbe BCE et les prix "
-                  "Bundesbank (section Synchronisation). Elle monte à 0,70-0,71 sur 2 jours et à 0,84 en hebdo, pour les deux "
-                  "méthodes. Le critère « corr Δ jour vs BCE » ne mesure donc pas le bruit du point mort."]
-        recommendation += (" Pour les analyses journalières (stats L9), les cotations Bundesbank sont relevées en cours de "
-                           "journée : un choc de clôture (Brent daté, marchés US) peut n'apparaître dans le point mort que "
-                           "le lendemain. La correction de Dimson (t et t−1) et les Δ sur 2 jours sont donc nécessaires.")
-    lines += ["", recommendation, ""]
+        daily, two_days, weekly = (q[f"ns_vs_nsecb_all_{k}"] for k in ("d", "2d", "w"))
+        if np.isfinite([daily, two_days, weekly]).all():
+            findings.append(f"La corrélation des Δ de `be_ns` et `be_ns_ecb` en 10y vaut {daily:.3f} en journalier, "
+                            f"{two_days:.3f} sur deux jours et {weekly:.3f} en hebdo. Le **décalage d'horaire** "
+                            "est analysé dans la section Synchronisation.")
+    if findings:
+        lines += ["", {1: "Un constat", 2: "Deux constats", 3: "Trois constats"}[len(findings)], ""]
+        lines.extend(f"{i}. {text}" for i, text in enumerate(findings, 1))
+    if all(verdict is False for verdict in verdicts.values()):
+        lines += ["", "Recommandation : garder `be_zc` comme cible principale et utiliser `be_ns` comme robustesse."]
+    if timing_complete:
+        lines += ["", "Pour les analyses journalières (stats L9), les cotations Bundesbank sont relevées en cours de "
+                  "journée : un choc de clôture (Brent daté, marchés US) peut n'apparaître dans le point mort que "
+                  "le lendemain. La correction de Dimson (t et t−1) et les Δ sur 2 jours sont donc nécessaires."]
+    lines.append("")
     # figure
     try:
         import matplotlib
@@ -1479,9 +1510,7 @@ def cmd_diagnose_ns() -> int:
         fig.savefig(REPORT_DIR / "ns_10y.png", dpi=120)
         plt.close(fig)
         lines += ["![be_zc vs be_ns 10y](ns_10y.png)", "",
-                  "Marches de l'écart be_ns − be_zc quand un titre entre dans l'ajustement ou en sort (ex. 2025-10 : le 2026 "
-                  "passe sous 6 mois, l'ajustement passe de 4 à 3 titres, ≈ −4 bp). C'est une limite structurelle d'une "
-                  "courbe ajustée sur 3 à 5 titres.", ""]
+                  "L'écart entre `be_ns` et `be_zc` peut varier quand un titre entre dans l'ajustement ou en sort.", ""]
     except ImportError:
         lines += ["(matplotlib indisponible : pas de figure)", ""]
     NS_MD.write_text("\n".join(lines) + "\n")
