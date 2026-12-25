@@ -398,3 +398,11 @@ def test_diagnose_ns_reports_unavailable_lags(tmp_path, monkeypatch):
     assert report.count("| 2033 |") == 2
     assert report.count("| indisponible | non évaluable |") == 2
     assert "Ensemble des quatre décalages : pas de corrélation" not in report
+
+
+def test_lag_interval_uses_overlapping_ten_day_blocks():
+    x = np.arange(11)
+    y = x.copy()
+    y[-1] = -10
+    # Two starts per block. The last block contributes only its first pair.
+    assert B._lag_interval(x, y) == pytest.approx((0.016578634512792314, 1.0))

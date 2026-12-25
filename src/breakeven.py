@@ -1262,9 +1262,48 @@ def ns_quality(be: pd.DataFrame, T: int, start: str, cols: tuple[str, ...] = ("b
     return out
 
 
+_EQUIVALENT = "pas de corrélation au-delà de ±0,10"
+
+
+def _lag_interval(x: np.ndarray, y: np.ndarray) -> tuple[float, float] | None:
+    """90% percentile interval from paired, non-circular moving blocks."""
+    n, block = len(x), 10
+    if n < block or not np.isfinite(x).all() or not np.isfinite(y).all():
+        return None
+    rng = np.random.default_rng(0)
+    starts = rng.choice(n - block + 1, size=(2000, (n + block - 1) // block))
+    offsets = np.arange(block)
+    correlations = []
+    for draw in starts:
+        idx = (draw[:, None] + offsets).ravel()[:n]
+        a, b = x[idx], y[idx]
+        if a.min() == a.max() or b.min() == b.max():
+            return None
+        a = a - a.mean()
+        b = b - b.mean()
+        correlations.append((a @ b) / np.sqrt((a @ a) * (b @ b)))
+    lo, hi = np.quantile(correlations, [0.05, 0.95])
+    return (lo, hi) if np.isfinite([lo, hi]).all() else None
+
+
+def _lag_verdict(interval: tuple[float, float] | None) -> str:
+    if interval is None or not np.isfinite(interval).all():
+        return "non évaluable"
+    lo, hi = interval
+    if -0.10 < lo and hi < 0.10:
+        return _EQUIVALENT
+    if lo > 0.10 or hi < -0.10:
+        return "corrélation présente"
+    return "non tranché"
+
+
 def timing_diagnostic(raw: dict[str, pd.DataFrame], since: str = "2021-03-01") -> dict[str, dict[int, float] | None]:
     """Corrélations décalées des Δ : rendement réel Bund€i vs nominal ZC BBK / BCE, et BBK vs BCE (10y).
     None pour un titre sans aucun `REN` dans l'historique."""
+    return _timing_diagnostic(raw, since)[0]
+
+
+def _timing_diagnostic(raw: dict[str, pd.DataFrame], since: str = "2021-03-01"):
     bbk = raw["bbk_sv"].set_index("date")[SV_COLS]
     ecb = raw["ecb_sv"].set_index("date")[SV_COLS]
     lk = raw["linkers"]
@@ -1273,19 +1312,30 @@ def timing_diagnostic(raw: dict[str, pd.DataFrame], since: str = "2021-03-01") -
     def z(zero, curve, T):
         return pd.Series(zero(curve.to_numpy().T, T), index=curve.index)
 
-    def lags(a, b):
+    pairs = {}
+
+    def lags(a, b, year=None):
         j = pd.concat([a, b], axis=1, keys=["a", "b"]).dropna().loc[since:].diff()
-        return {k: float(j["a"].corr(j["b"].shift(k))) for k in (-1, 0, 1)}
+        result = {}
+        for k in (-1, 0, 1):
+            shifted = j["b"].shift(k)
+            result[k] = float(j["a"].corr(shifted))
+            if year and k:
+                pairs[year, k] = pd.concat([j["a"], shifted], axis=1).dropna().to_numpy().T
+        return result
 
     out = {"nominal BBK 10y vs nominal BCE 10y": lags(z(bbk_zero, bbk, 10.0), z(svensson, ecb, 10.0))}
     for isin in ("DE0001030583", "DE0001030575"):
+        year = BONDS[isin]["maturity"][:4]
         if isin not in ren:
-            out[f"réel {BONDS[isin]['maturity'][:4]}"] = None
+            out[f"réel {year}"] = None
+            for k in (-1, 1):
+                pairs[year, k] = None
             continue
         T = round((pd.Timestamp(BONDS[isin]["maturity"]) - pd.Timestamp("2024-01-01")).days / 365.25)
-        out[f"réel {BONDS[isin]['maturity'][:4]} vs nominal BBK {T}y"] = lags(ren[isin], z(bbk_zero, bbk, float(T)))
-        out[f"réel {BONDS[isin]['maturity'][:4]} vs nominal BCE {T}y"] = lags(ren[isin], z(svensson, ecb, float(T)))
-    return out
+        out[f"réel {year} vs nominal BBK {T}y"] = lags(ren[isin], z(bbk_zero, bbk, float(T)), year)
+        out[f"réel {year} vs nominal BCE {T}y"] = lags(ren[isin], z(svensson, ecb, float(T)))
+    return out, pairs
 
 
 def cmd_diagnose_ns() -> int:
@@ -1367,7 +1417,7 @@ def cmd_diagnose_ns() -> int:
         q = stats[T]
         for label, lab in (("all", f"{start} →"), ("post2023", f"{POST_2023} →")):
             lines.append(f"| {T}y | {lab} | {q[f'ac1_ns_{label}']:.3f} | {q[f'ac1_zc_{label}']:.3f} | {q[f'ns_vs_zc_{label}_d']:.3f} |")
-    tm = timing_diagnostic(_load_raw())
+    tm, pairs = _timing_diagnostic(_load_raw())
     timing_complete = all(v is not None and all(np.isfinite(x) for x in v.values()) for v in tm.values())
     lines += ["", "## Synchronisation des courbes" + (" : pourquoi le contrôle BCE plafonne en journalier" if timing_complete else ""), "",
               "Corrélation des Δ journaliers (depuis 2021-03) entre le rendement réel publié d'un Bund€i (`REN`, Bundesbank) "
@@ -1379,9 +1429,19 @@ def cmd_diagnose_ns() -> int:
             lines.append(f"| {name} | absent : aucun rendement `REN` dans l'historique | | |")
             continue
         lines.append(f"| {name} | {v[-1]:.3f} | {v[0]:.3f} | {v[1]:.3f} |")
+    lines += ["", "Test d'équivalence à 5 % face au nominal BBK (±0,10). Bootstrap par blocs de 10 jours, 2 000 tirages.", "",
+              "| Bund€i | k | IC à 90 % | Verdict |", "|---|---|---|---|"]
+    lag_verdicts = []
+    for (year, k), xy in pairs.items():
+        interval = _lag_interval(*xy) if xy is not None else None
+        verdict = _lag_verdict(interval)
+        lag_verdicts.append(verdict)
+        bounds = f"[{interval[0]:.3f}, {interval[1]:.3f}]" if interval else "indisponible"
+        lines.append(f"| {year} | {k:+d} | {bounds} | {verdict} |")
+    if lag_verdicts.count(_EQUIVALENT) == 4:
+        lines += ["", f"Ensemble des quatre décalages : {_EQUIVALENT}."]
     if timing_complete:
-        lines += ["", "Les prix Bund€i Bundesbank sont synchrones avec la courbe Svensson Bundesbank (corrélation nulle aux "
-                  "décalages ±1). La courbe BCE ne l'est pas : une part du mouvement BCE du jour t n'apparaît dans les prix "
+        lines += ["", "Sur la courbe BCE, une part du mouvement du jour t n'apparaît dans les prix "
                   "Bundesbank qu'en t+1. Les cotations Bundesbank sont donc relevées plus tôt dans la journée que la clôture "
                   "utilisée par la BCE (heure exacte non vérifiée). Conséquence : tout point mort contrôlé par la courbe BCE "
                   "mélange deux horaires, et la corrélation des Δ journaliers avec ce contrôle est plafonnée par le décalage, "

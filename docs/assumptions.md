@@ -31,6 +31,16 @@
 - Écart absolu de `be_ns` avec l'ancien calage sur tout l'échantillon (λ = 1,86, λ2 = 14), mesuré le 2026-12-22 : 10y, médiane 0,6 bp, 95e centile 2,4, maximum 8,2 (2015-06-15) ; 5y, médiane 0,9 bp, 95e centile 7,9, maximum 10,8 (2019-05-24). Le 5y est le plus sensible en 2018-2019, quand λ passé est loin de sa valeur finale (médiane 7,3 bp en 2019).
 - Les cotations Bundesbank sont relevées en cours de journée, la courbe BCE en fin de journée : le « bruit » journalier de `be_zc` contre le contrôle BCE peut venir d'un décalage horaire, explication possible non testée (autocorrélation des Δ ≈ 0, corrélation des Δ 10y de `be_zc` et `be_zc_ecb` sur toute la période : 0,53 sur 1 jour, 0,72 sur 2 jours). Contre des prix de clôture (Brent, séries américaines), le journalier exige une correction de Dimson (t, t−1) ou des Δ sur 2 jours ; l'hebdo reste la référence.
 
+### Corrélations décalées dans `diagnose-ns`
+
+Le seuil de ±0,10 est une convention choisie avant d’observer les corrélations décalées. Il sert à décrire la synchronisation des courbes. Un usage prédictif ou de trading demanderait un autre seuil. Sous environ 270 jours, même près de zéro, l’intervalle est généralement trop large pour conclure à l’équivalence. Cet ordre de grandeur ne sert pas de filtre.
+
+Pour les Bund€i 2033 et 2046, on calcule les variations sur les dates de cotation communes depuis mars 2021. On associe la variation du rendement réel à celle du nominal Bundesbank du jour de cotation suivant (k = −1) ou précédent (k = +1). On retire les paires incomplètes avant de former les blocs, sans imputation.
+
+Pour chaque décalage, le bootstrap tire avec remise des blocs mobiles de 10 paires consécutives, sans boucler de la fin au début. Les deux variations restent ensemble. On tronque le dernier bloc à la taille de l’échantillon initial. Les 5ᵉ et 95ᵉ centiles de 2 000 corrélations de Pearson donnent l’intervalle à 90 % (graine 0 pour chaque série). Moins de 10 paires, une série constante ou une corrélation non finie, y compris dans un tirage, donnent « non évaluable ».
+
+Le test d’équivalence à 5 % compare les bornes avant arrondi. Un intervalle strictement intérieur à (−0,10, +0,10) donne « pas de corrélation au-delà de ±0,10 ». Un intervalle entièrement au-dessus de +0,10 ou au-dessous de −0,10 donne « corrélation présente ». S’il touche ou franchit une limite, le résultat est « non tranché ». La conclusion commune d’équivalence exige quatre équivalences individuelles, sans autre correction de multiplicité.
+
 ## Fixings HICP
 - Eurostat `prc_hicp_midx` est gelé à 2025-12 (passage à l'ECOICOP v2) : utiliser `prc_hicp_minr` pour les fixings HICPxT récents.
 
