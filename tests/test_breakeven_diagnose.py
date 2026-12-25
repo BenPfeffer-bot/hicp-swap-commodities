@@ -72,6 +72,25 @@ def test_diagnose_reprices_both_curves_after_a_cache_refresh(reference):
     assert "| +12.8 |" in row
 
 
+def test_strict_reprices_both_curves_after_a_cache_refresh(reference, monkeypatch, capsys):
+    monkeypatch.setattr(Z, "BOND_LEVEL", B.REPORT_DIR / "bond_level.parquet")
+    raw = B._load_raw()
+    raw["bbk_sv"] = raw["bbk_sv"].assign(B0=raw["bbk_sv"]["B0"] + 1)
+    monkeypatch.setattr(B, "_load_raw", iter([raw]).__next__)
+
+    assert Z.cmd_strict() == 0
+    row = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("zc_synth_hicpxt_1y"))
+    assert row.split()[1:3] == ["4", "12.85"]
+
+
+def test_strict_reports_stale_eurostat_after_quotes_advance(reference, monkeypatch, capsys):
+    monkeypatch.setattr(Z, "BOND_LEVEL", B.REPORT_DIR / "bond_level.parquet")
+    raw = B._load_raw()
+    raw["hicpxt"] = raw["hicpxt"][raw["hicpxt"]["month"] < "2019-02-01"]
+    assert Z.cmd_strict() == 1
+    assert "2019-02" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("missing", ["nominal", "second_linker"])
 def test_no_strict_pillars_after_quote_filters(reference, monkeypatch, capsys, missing):
     raw = B._load_raw()
