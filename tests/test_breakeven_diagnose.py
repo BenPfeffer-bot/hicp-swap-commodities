@@ -219,3 +219,23 @@ def test_diagnose_does_not_require_fixings_after_the_last_priced_quote(reference
     raw["hicpxt"] = h[(h["month"] >= "2011-12-01") & (h["month"] <= "2019-01-01")]
     assert B.cmd_diagnose() == 0
     assert "| 1y | 3 | 1 |" in B.DIAGNOSE_MD.read_text()
+
+
+def test_strict_ignores_missing_ecb_parameters(reference, capsys):
+    assert Z.cmd_strict() == 0
+    expected = capsys.readouterr().out
+    assert "zc_synth_hicpxt_1y" in expected
+    raw = B._load_raw()
+    raw["ecb_sv"] = raw["ecb_sv"].copy()
+    raw["ecb_sv"].loc[1, "B0"] = float("nan")
+    assert Z.cmd_strict() == 0
+    assert capsys.readouterr().out == expected
+
+
+def test_strict_requests_a_refresh_for_incomplete_bundesbank_rates(reference, capsys):
+    raw = B._load_raw()
+    raw["bbk_sv"] = raw["bbk_sv"].assign(B0=float("nan"))
+    assert Z.cmd_strict() == 1
+    error = capsys.readouterr().err
+    assert B.RAW_FILES["bbk_sv"].name in error
+    assert "breakeven fetch --refresh" in error
