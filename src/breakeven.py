@@ -1245,7 +1245,7 @@ def ns_quality(be: pd.DataFrame, T: int, start: str, cols: tuple[str, ...] = ("b
             out[f"ns_vs_nsecb_{k}"], out[f"n_{k}"] = _dcorr(h[ns], h[ns_ecb], w)
             out[f"ns_vs_zcecb_{k}"], _ = _dcorr(h[ns], h["be_zc_ecb"], w)
             out[f"zc_vs_zcecb_{k}"], _ = _dcorr(h["be_zc"], h["be_zc_ecb"], w)
-        k = f"{label}_2d"  # Δ sur 2 jours : absorbe le décalage d'horaire BBK / BCE
+        k = f"{label}_2d"
         out[f"ns_vs_nsecb_{k}"], out[f"n_{k}"] = _dcorr(h[ns], h[ns_ecb], False, 2)
         out[f"ns_vs_zcecb_{k}"], _ = _dcorr(h[ns], h["be_zc_ecb"], False, 2)
         out[f"zc_vs_zcecb_{k}"], _ = _dcorr(h["be_zc"], h["be_zc_ecb"], False, 2)
@@ -1359,13 +1359,12 @@ def cmd_diagnose_ns() -> int:
               "clean `KCP`** de tous les Bund€i retenus ce jour-là (mêmes filtres que `be_zc` : cotations cohérentes, "
               "≥ 6 mois de vie). Flux réels multipliés par le facteur saisonnier S_ref(T_k)/S_ref(s) : la courbe est "
               "corrigée de la saisonnalité comme `be_zc`.",
-              "- Pondération : erreurs de prix relatives divisées par la duration (**inverse de la duration**), "
-              "c'est-à-dire des erreurs de rendement à poids égaux. Les poids égaux en prix donneraient au 2046 "
-              "(duration ≈ 20) un poids ~3× celui du 2030 et feraient porter le bruit du titre long sur le 10y.",
+              "- Les erreurs de prix relatives divisées par la duration approchent les erreurs de rendement. "
+              "La variante à poids égaux en prix utilise les écarts de prix en centimes.",
               "- λ d'un jour = médiane des pré-ajustements libres (β, λ) faits **jusqu'à ce jour inclus**, un jour sur 5 "
               f"parmi ceux à ≥ 4 titres ; NaN avant le premier. Dernière valeur : {_num(meta['lam'], '.2f', ' an(s)')}, sur "
               f"{meta['n_days']} pré-ajustements (p10 : {_num(meta['p10'], '.2f')} ; p90 : {_num(meta['p90'], '.2f')} ; "
-              f"part aux bornes {NS_LAM_BOUNDS} : {_num(meta['share_at_bounds'], '.0%')}). La médiane cumulée bouge peu d'un jour à l'autre.",
+              f"part aux bornes {NS_LAM_BOUNDS} : {_num(meta['share_at_bounds'], '.0%')}).",
               f"- Svensson (λ2 par grille sur les seuls jours passés, dernière valeur : {_num(meta['lam2'], '.0f', ' a')}) seulement "
               f"les jours à ≥ 5 titres et si la variance résiduelle ajustée SSE/(n−k) baisse : {meta['n_nss_days']} jour(s).",
               "- Départ déterministe tiré des seules cotations du jour (MCO des rendements continus), puis moindres "
@@ -1384,8 +1383,8 @@ def cmd_diagnose_ns() -> int:
     for n, g in f.groupby("n"):
         lines.append(f"| {n} | {len(g)} | {g['rmse_bp'].median():.2f} | {g['rmse_bp'].quantile(0.95):.2f} | {g['rmse_bp'].max():.2f} |")
     lines.append(f"| tous | {len(f)} | {f['rmse_bp'].median():.2f} | {f['rmse_bp'].quantile(0.95):.2f} | {f['rmse_bp'].max():.2f} |")
-    lines += ["", "Avec 3 titres et 3 facteurs l'ajustement est exact (rmse = 0) : la courbe NS sert alors d'interpolation "
-              "lisse à travers les 3 titres, et non de filtre. Depuis 2025-10 (2026 à < 6 mois), seuls 3 titres restent.", ""]
+    lines += ["", "Avec 3 titres et 3 facteurs, la courbe NS peut interpoler les trois prix. "
+              "Une erreur d'ajustement faible ne garantit donc pas que les cotations soient peu bruitées.", ""]
     # qualité
     lines += ["## Qualité vs `be_zc` (échantillon commun : jours où `be_ns`, `be_ns_ecb`, `be_zc`, `be_zc_ecb` existent)", "",
               "Corrélation des Δ. Contrôles : `be_ns_ecb` (même courbe réelle, nominal BCE) et `be_zc_ecb` "
@@ -1411,8 +1410,9 @@ def cmd_diagnose_ns() -> int:
         jumps = f"{q['jumps_ns']} / {q['jumps_zc']}" if q["n_all_d"] else "indisponible"
         lines.append(f"| {T}y | {q['days_common']} | {g['be_ns'].notna().mean():.1%} | {q['sd_ns']:.2f} | {q['sd_zc']:.2f} | "
                      f"{jumps} | {q['gap_mean_bp']:+.1f} | {q['gap_sd_bp']:.1f} | {q['level_corr']:.3f} |")
-    lines += ["", "Bruit sans référence à la BCE : autocorrélation d'ordre 1 des Δ journaliers (un bruit de mesure iid "
-              "la tire vers −0,5 ; plus proche de 0 = moins de bruit) et corrélation directe des Δ `be_ns` / `be_zc`.", "",
+    lines += ["", "Bruit de mesure et autocorrélation des Δ journaliers. Une erreur de mesure indépendante dans les niveaux "
+              "peut rendre les variations successives négativement corrélées. L'autocorrélation seule ne permet pas "
+              "de quantifier ce bruit.", "",
               "| Tenor | Fenêtre | AC1 Δbe_ns | AC1 Δbe_zc | corr(Δbe_ns, Δbe_zc) |", "|---|---|---|---|---|"]
     for T, start in L1_TENORS.items():
         q = stats[T]
@@ -1420,10 +1420,11 @@ def cmd_diagnose_ns() -> int:
             lines.append(f"| {T}y | {lab} | {q[f'ac1_ns_{label}']:.3f} | {q[f'ac1_zc_{label}']:.3f} | {q[f'ns_vs_zc_{label}_d']:.3f} |")
     tm, pairs = _timing_diagnostic(_load_raw())
     timing_complete = all(v is not None and all(np.isfinite(x) for x in v.values()) for v in tm.values())
-    lines += ["", "## Synchronisation des courbes" + (" : pourquoi le contrôle BCE plafonne en journalier" if timing_complete else ""), "",
-              "Corrélation des Δ journaliers (depuis 2021-03) entre le rendement réel publié d'un Bund€i (`REN`, Bundesbank) "
-              "et le taux nominal ZC de même maturité, selon le décalage : k = −1 → nominal du lendemain, k = +1 → nominal "
-              "de la veille.", "",
+    lines += ["", "## Synchronisation des courbes", "",
+              "Corrélation des Δ journaliers depuis mars 2021, sur les dates de cotation communes aux deux séries "
+              "de chaque ligne. On compare la variation de la première série à celle de la seconde à la séance "
+              "suivante (k = −1), le même jour (k = 0) ou à la séance précédente (k = +1). "
+              "Le rendement réel est celui publié par la Bundesbank (`REN`).", "",
               "| Série | k = −1 | k = 0 | k = +1 |", "|---|---|---|---|"]
     for name, v in tm.items():
         if v is None:
@@ -1443,13 +1444,11 @@ def cmd_diagnose_ns() -> int:
     if lag_verdicts.count(_EQUIVALENT) == 4:
         lines += ["", f"Ensemble des quatre décalages : {_EQUIVALENT}."]
     if timing_complete:
-        lines += ["", "Sur la courbe BCE, une part du mouvement du jour t n'apparaît dans les prix "
-                  "Bundesbank qu'en t+1. Les cotations Bundesbank sont donc relevées plus tôt dans la journée que la clôture "
-                  "utilisée par la BCE (heure exacte non vérifiée). Conséquence : tout point mort contrôlé par la courbe BCE "
-                  "mélange deux horaires, et la corrélation des Δ journaliers avec ce contrôle est plafonnée par le décalage, "
-                  "pas par le bruit de la courbe réelle. Sur 2 jours ou en hebdo, le décalage disparaît largement.", ""]
+        lines += ["", "La Bundesbank et la BCE pourraient relever leurs cotations à des heures différentes. "
+                  "Ces corrélations ne suffisent pas à vérifier cette hypothèse, à établir l'ordre des relevés "
+                  "ou à distinguer un effet d'horaire du bruit de mesure.", ""]
     else:
-        lines += ["", "Certaines corrélations décalées sont indisponibles. La comparaison avec la BCE est incomplète.", ""]
+        lines += ["", "Certaines corrélations décalées sont indisponibles.", ""]
     # variantes (pondération alternative, λ)
     lines += ["", "## Variantes testées (même échantillon de jours, critère sur le jour, contrôle `be_ns_ecb`)", "",
               "| Variante | 10y jour (tout / après 2023-04) | réf. be_zc | 10y hebdo | 5y jour (tout / après 2023-04) | réf. be_zc | "
@@ -1529,9 +1528,9 @@ def cmd_diagnose_ns() -> int:
         else:
             verdicts[T] = True if len(checks) == len(windows) + 1 else None
         lines.append(f"- {T}y corr Δ jour " + ", ".join(details) + ".")
-    lines += ["", "Lecture : `be_ns` et `be_ns_ecb` partagent la même courbe réelle ; leur corrélation ne mesure que le bruit "
-              "relatif des deux courbes nominales à τ. corr(Δbe_ns, Δbe_zc_ecb) est le test le plus exigeant : courbe réelle "
-              "et nominale différentes.", "",
+    lines += ["", "`be_ns` et `be_ns_ecb` partagent la même courbe réelle. Leurs variations peuvent donc être corrélées "
+              "même si les courbes nominales divergent. La comparaison de `be_ns` avec `be_zc_ecb` change à la fois "
+              "la méthode de calcul du taux réel et la courbe nominale.", "",
               "## Conclusion", ""]
     for T, verdict in verdicts.items():
         status = "non évaluable" if verdict is None else "atteint" if verdict else "non atteint"
@@ -1547,8 +1546,8 @@ def cmd_diagnose_ns() -> int:
         daily, two_days, weekly = (q[f"ns_vs_nsecb_all_{k}"] for k in ("d", "2d", "w"))
         if np.isfinite([daily, two_days, weekly]).all():
             findings.append(f"La corrélation des Δ de `be_ns` et `be_ns_ecb` en 10y vaut {daily:.3f} en journalier, "
-                            f"{two_days:.3f} sur deux jours et {weekly:.3f} en hebdo. Le **décalage d'horaire** "
-                            "est analysé dans la section Synchronisation.")
+                            f"{two_days:.3f} sur deux jours et {weekly:.3f} en hebdo. Un **décalage d'horaire** "
+                            "entre les relevés reste une hypothèse.")
     if findings:
         lines += ["", {1: "Un constat", 2: "Deux constats", 3: "Trois constats"}[len(findings)], ""]
         lines.extend(f"{i}. {text}" for i, text in enumerate(findings, 1))
@@ -1559,9 +1558,8 @@ def cmd_diagnose_ns() -> int:
     elif len(set(verdicts.values())) > 1:
         lines += ["", "Pas de recommandation commune car les deux maturités donnent des résultats différents."]
     if timing_complete:
-        lines += ["", "Pour les analyses journalières (stats L9), les cotations Bundesbank sont relevées en cours de "
-                  "journée : un choc de clôture (Brent daté, marchés US) peut n'apparaître dans le point mort que "
-                  "le lendemain. La correction de Dimson (t et t−1) et les Δ sur 2 jours sont donc nécessaires."]
+        lines += ["", "La correction de Dimson et les Δ sur deux jours servent de contrôles de robustesse "
+                  "dans les analyses journalières (stats L9)."]
     lines.append("")
     # figure
     try:

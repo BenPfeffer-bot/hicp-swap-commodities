@@ -400,7 +400,8 @@ def test_diagnose_ns_requires_all_four_equivalences(tmp_path, monkeypatch):
 
     no_ecb = report(first, curve.assign(B0=np.nan))
     assert "Ensemble des quatre décalages : pas de corrélation au-delà de ±0,10" in no_ecb
-    assert "La comparaison avec la BCE est incomplète" in no_ecb
+    warning = next(p for p in no_ecb.split("\n\n") if "Certaines corrélations décalées sont indisponibles" in p)
+    assert "BCE" not in warning
 
     first[1:] = -nominal[:-1]
     mixed = report(first)
@@ -439,3 +440,44 @@ def test_lag_interval_uses_overlapping_ten_day_blocks():
     y[-1] = -100
     # Only the last of 92 possible block starts includes the outlier.
     assert B._lag_interval(x, y) == pytest.approx((0.7641436, 1.0))
+
+
+def test_diagnose_ns_does_not_blame_ecb_for_missing_bbk_correlations(tmp_path, monkeypatch):
+    _diagnose_ns_report(tmp_path, monkeypatch, "2024-06-03", False)
+    raw = B._load_raw()
+    bbk = raw["bbk_sv"].copy()
+    bbk.loc[5:, "B0"] = 1.0
+    quotes = raw["linkers"]
+    missing = (quotes["isin"] == "DE0001030583") & (quotes["item"] == "REN") & (quotes["date"] < bbk.at[5, "date"])
+    monkeypatch.setattr(B, "_load_raw", lambda: {**raw, "bbk_sv": bbk, "linkers": quotes[~missing]})
+
+    assert B.cmd_diagnose_ns() == 0
+    timing = B.NS_MD.read_text().split("## Synchronisation")[1].split("## Variantes")[0]
+    assert "| réel 2033 vs nominal BBK 9y | nan | nan | nan |" in timing
+    assert timing.count(" nan ") == 3
+    warning = next(p for p in timing.split("\n\n") if "Certaines corrélations décalées sont indisponibles" in p)
+    assert "BCE" not in warning
+
+
+def test_diagnose_ns_does_not_infer_quote_times_when_ecb_follows(tmp_path, monkeypatch):
+    _diagnose_ns_report(tmp_path, monkeypatch, "2024-06-03", False)
+    raw = B._load_raw()
+    bbk = raw["bbk_sv"].assign(B0=np.random.default_rng(7).normal(size=15))
+    real = 100 * np.log1p(bbk["B0"] / 100)
+    ecb = bbk.assign(B0=real.shift(1))
+    quotes = raw["linkers"].copy()
+    for isin in ("DE0001030583", "DE0001030575"):
+        quotes.loc[(quotes["isin"] == isin) & (quotes["item"] == "REN"), "value"] = real.to_numpy()
+    monkeypatch.setattr(B, "_load_raw", lambda: {**raw, "linkers": quotes, "bbk_sv": bbk, "ecb_sv": ecb})
+
+    assert B.cmd_diagnose_ns() == 0
+    report = B.NS_MD.read_text()
+    assert report.count("| 1.000 | -0.258 | -0.511 |") == 3
+    assert "pourquoi le contrôle BCE plafonne" not in report
+    assert "Bundesbank qu'en t+1" not in report
+    assert "relevées plus tôt" not in report
+    assert "hypothèse" in report.split("## Synchronisation")[1].split("## Variantes")[0]
+    conclusion = report.split("## Conclusion")[1]
+    assert "hypothèse" in conclusion
+    assert "contrôles de robustesse" in conclusion
+    assert "sont donc nécessaires" not in conclusion

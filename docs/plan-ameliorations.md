@@ -107,8 +107,8 @@ Deux formes comparées :
 - **Pourquoi** : le calcul du ratio d'indexation n'est vérifié aujourd'hui contre aucune source officielle ; iice l'est (golden tests).
 
 ### A11 — Heure du relevé Bundesbank (S, sonde)
-- **Quoi** : établir à quelle heure la Bundesbank relève les cotations Bund€i (documentation de la série BBSSY), à comparer avec les publications (Eurostat 11:00 CET, US CPI 14:30 CET). En déduire, par indicateur, si la réaction se lit en t ou en t+1.
-- **Pourquoi** : c'est la variante faisable de l'« event study intrajournalière ». La stats v2 a montré que le décalage horaire explique l'essentiel du bruit journalier (corrélation 0,50 en journalier contre 0,69 sur 2 jours).
+- **Quoi** : établir à quelle heure la Bundesbank relève les cotations Bund€i (documentation de la série BBSSY), à comparer avec les publications (Eurostat 11:00 CET, US CPI 14:30 CET). Tester, par indicateur, si la réaction se lit en t ou en t+1.
+- **Pourquoi** : la corrélation mesurée dans les statistiques v2 passe de 0,50 en journalier à 0,69 sur deux jours. Vérifier les heures de relevé permettrait d’examiner l’hypothèse d’un décalage horaire. La différence de corrélation ne suffit pas à l’établir.
 
 ### R1 — Test prospectif gelé (S à monter)
 - **Quoi** : figer aujourd'hui 2 ou 3 modèles (RW, ECM be–Brent, meilleur linéaire) et leurs hyperparamètres dans un fichier daté, puis noter chaque semaine leurs prévisions sur les données postérieures au 2026-11-27, sans jamais réajuster. Le calendrier d'iice (2024-12 → 2027-11) donne les dates finales à venir.
