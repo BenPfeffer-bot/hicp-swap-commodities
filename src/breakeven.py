@@ -1262,13 +1262,14 @@ def ns_quality(be: pd.DataFrame, T: int, start: str, cols: tuple[str, ...] = ("b
     return out
 
 
+_MIN_LAG_PAIRS = 100
 _EQUIVALENT = "pas de corrélation au-delà de ±0,10"
 
 
 def _lag_interval(x: np.ndarray, y: np.ndarray) -> tuple[float, float] | None:
     """90% percentile interval from paired, non-circular moving blocks."""
     n, block = len(x), 10
-    if n < block or not np.isfinite(x).all() or not np.isfinite(y).all():
+    if n < _MIN_LAG_PAIRS or not np.isfinite(x).all() or not np.isfinite(y).all():
         return None
     rng = np.random.default_rng(0)
     starts = rng.choice(n - block + 1, size=(2000, (n + block - 1) // block))
@@ -1429,7 +1430,8 @@ def cmd_diagnose_ns() -> int:
             lines.append(f"| {name} | absent : aucun rendement `REN` dans l'historique | | |")
             continue
         lines.append(f"| {name} | {v[-1]:.3f} | {v[0]:.3f} | {v[1]:.3f} |")
-    lines += ["", "Test d'équivalence à 5 % face au nominal BBK (±0,10). Bootstrap par blocs de 10 jours, 2 000 tirages.", "",
+    lines += ["", "Test d'équivalence à 5 % face au nominal BBK (±0,10). Bootstrap par blocs de 10 jours, 2 000 tirages.",
+              f"Minimum de {_MIN_LAG_PAIRS} paires valides par titre et décalage. Les bornes sont comparées avant arrondi.", "",
               "| Bund€i | k | IC à 90 % | Verdict |", "|---|---|---|---|"]
     lag_verdicts = []
     for (year, k), xy in pairs.items():
@@ -1447,8 +1449,7 @@ def cmd_diagnose_ns() -> int:
                   "mélange deux horaires, et la corrélation des Δ journaliers avec ce contrôle est plafonnée par le décalage, "
                   "pas par le bruit de la courbe réelle. Sur 2 jours ou en hebdo, le décalage disparaît largement.", ""]
     else:
-        lines += ["", "Certaines corrélations décalées sont indisponibles. Le tableau ne permet pas de conclure "
-                  "sur la synchronisation des courbes.", ""]
+        lines += ["", "Certaines corrélations décalées sont indisponibles. La comparaison avec la BCE est incomplète.", ""]
     # variantes (pondération alternative, λ)
     lines += ["", "## Variantes testées (même échantillon de jours, critère sur le jour, contrôle `be_ns_ecb`)", "",
               "| Variante | 10y jour (tout / après 2023-04) | réf. be_zc | 10y hebdo | 5y jour (tout / après 2023-04) | réf. be_zc | "

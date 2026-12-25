@@ -33,11 +33,15 @@
 
 ### Corrélations décalées dans `diagnose-ns`
 
-Le seuil de ±0,10 est une convention choisie avant d’observer les corrélations décalées. Il sert à décrire la synchronisation des courbes. Un usage prédictif ou de trading demanderait un autre seuil. Sous environ 270 jours, même près de zéro, l’intervalle est généralement trop large pour conclure à l’équivalence. Cet ordre de grandeur ne sert pas de filtre.
+Le seuil de ±0,10 est une convention choisie avant d’observer les corrélations décalées. Il sert à décrire la synchronisation des courbes. Un usage prédictif ou de trading demanderait un autre seuil.
 
-Pour les Bund€i 2033 et 2046, on calcule les variations sur les dates de cotation communes depuis mars 2021. On associe la variation du rendement réel à celle du nominal Bundesbank du jour de cotation suivant (k = −1) ou précédent (k = +1). On retire les paires incomplètes avant de former les blocs, sans imputation.
+Pour les Bund€i 2033 et 2046, on calcule les variations sur les dates de cotation communes depuis mars 2021. On associe la variation du rendement réel à celle du nominal Bundesbank du jour de cotation suivant (k = −1) ou précédent (k = +1).
 
-Pour chaque décalage, le bootstrap tire avec remise des blocs mobiles de 10 paires consécutives, sans boucler de la fin au début. Les deux variations restent ensemble. On tronque le dernier bloc à la taille de l’échantillon initial. Les 5ᵉ et 95ᵉ centiles de 2 000 corrélations de Pearson donnent l’intervalle à 90 % (graine 0 pour chaque série). Moins de 10 paires, une série constante ou une corrélation non finie, y compris dans un tirage, donnent « non évaluable ».
+Après décalage, on retire les paires incomplètes sans imputation. On compte les paires restantes séparément pour chaque titre et chaque décalage. En dessous de 100 paires, le verdict est « non évaluable ». Sur un échantillon très court, le bootstrap produit des intervalles trop étroits.
+
+Ce minimum vise à limiter à 5 % le risque de conclure à tort à une « corrélation présente ». Pour 100 paires simulées sans corrélation entre les deux séries, ce taux atteint environ 2 % en bruit indépendant et 4 % avec une autocorrélation de 0,5. À cette taille, le verdict habituel est « non tranché ». Si les séries sont fortement autocorrélées, il faudrait au moins 200 paires. Les simulations ne couvrent pas la volatilité par grappes.
+
+Pour chaque décalage, le bootstrap tire avec remise des blocs mobiles de 10 paires consécutives, sans boucler de la fin au début. Les deux variations restent ensemble. On tronque le dernier bloc à la taille de l’échantillon initial. Les 5ᵉ et 95ᵉ centiles de 2 000 corrélations de Pearson donnent l’intervalle à 90 % (graine 0 pour chaque série). Une série constante ou une corrélation non finie, y compris dans un tirage, donnent « non évaluable ».
 
 Le test d’équivalence à 5 % compare les bornes avant arrondi. Un intervalle strictement intérieur à (−0,10, +0,10) donne « pas de corrélation au-delà de ±0,10 ». Un intervalle entièrement au-dessus de +0,10 ou au-dessous de −0,10 donne « corrélation présente ». S’il touche ou franchit une limite, le résultat est « non tranché ». La conclusion commune d’équivalence exige quatre équivalences individuelles, sans autre correction de multiplicité.
 

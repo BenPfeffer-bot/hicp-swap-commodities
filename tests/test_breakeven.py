@@ -288,7 +288,7 @@ def test_diagnose_ns_keeps_findings_independent_of_timing(tmp_path, monkeypatch,
         assert "les cotations Bundesbank sont relevées" not in conclusion
         assert "Dimson" not in conclusion
     else:
-        assert report.count("| corrélation présente |") == 4
+        assert report.count("| indisponible | non évaluable |") == 4
         assert "corrélation nulle" not in report
         assert "Trois constats" in conclusion
         assert "3. La corrélation" in conclusion
@@ -350,7 +350,7 @@ def test_lag_interval_keeps_strong_pairs_together(sign):
 
 @pytest.mark.parametrize("case", ["short", "constant", "nan"])
 def test_lag_interval_unavailable(case):
-    x = np.arange(9 if case == "short" else 30, dtype=float)
+    x = np.arange(99 if case == "short" else 100, dtype=float)
     y = x.copy()
     if case == "constant":
         y[:] = 0.1
@@ -374,18 +374,34 @@ def test_diagnose_ns_requires_all_four_equivalences(tmp_path, monkeypatch):
     curve = pd.DataFrame({"date": dates, "B0": np.cumsum(nominal) / 100, "B1": 0.0, "B2": 0.0,
                           "B3": 0.0, "T1": 1.0, "T2": 2.0})
 
-    def report(changes):
+    def report(changes, ecb=curve):
         quotes = pd.concat([pd.DataFrame({"date": dates, "isin": isin, "item": "REN", "value": np.cumsum(delta)})
                             for isin, delta in (("DE0001030583", changes), ("DE0001030575", second))])
-        raw = {**base, "linkers": pd.concat([others, quotes]), "bbk_sv": curve, "ecb_sv": curve}
+        raw = {**base, "linkers": pd.concat([others, quotes]), "bbk_sv": curve, "ecb_sv": ecb}
         monkeypatch.setattr(B, "_load_raw", lambda: raw)
         assert B.cmd_diagnose_ns() == 0
         return B.NS_MD.read_text().split("## Synchronisation")[1].split("## Variantes")[0]
 
     independent = report(first)
     assert independent == report(first)
+    assert "avant arrondi" in independent
     assert independent.count("| pas de corrélation au-delà de ±0,10 |") == 4
     assert "Ensemble des quatre décalages : pas de corrélation au-delà de ±0,10" in independent
+
+    tm, pairs = B._timing_diagnostic(B._load_raw())
+    pairs["2046", -1] = pairs["2046", -1][:, :99]
+    with monkeypatch.context() as patch:
+        patch.setattr(B, "_timing_diagnostic", lambda raw: (tm, pairs))
+        assert B.cmd_diagnose_ns() == 0
+        short = B.NS_MD.read_text()
+    assert short.count("| pas de corrélation au-delà de ±0,10 |") == 3
+    assert "| 2046 | -1 | indisponible | non évaluable |" in short
+    assert "Ensemble des quatre décalages" not in short
+
+    no_ecb = report(first, curve.assign(B0=np.nan))
+    assert "Ensemble des quatre décalages : pas de corrélation au-delà de ±0,10" in no_ecb
+    assert "La comparaison avec la BCE est incomplète" in no_ecb
+
     first[1:] = -nominal[:-1]
     mixed = report(first)
     assert mixed.count("| pas de corrélation au-delà de ±0,10 |") == 3
@@ -396,13 +412,30 @@ def test_diagnose_ns_requires_all_four_equivalences(tmp_path, monkeypatch):
 def test_diagnose_ns_reports_unavailable_lags(tmp_path, monkeypatch):
     report = _diagnose_ns_report(tmp_path, monkeypatch, "2024-06-03", True)
     assert report.count("| 2033 |") == 2
-    assert report.count("| indisponible | non évaluable |") == 2
-    assert "Ensemble des quatre décalages : pas de corrélation" not in report
+    assert report.count("| indisponible | non évaluable |") == 4
+    assert "Ensemble des quatre décalages" not in report
+
+
+@pytest.mark.parametrize("missing, n", [(False, 100), (True, 99)])
+def test_diagnose_ns_counts_complete_pairs_after_lag(missing, n):
+    dates = pd.bdate_range("2024-01-02", periods=102)
+    rates, yields = np.random.default_rng(42).normal(size=(2, len(dates)))
+    curve = pd.DataFrame({"date": dates, "B0": rates, "B1": 0.0, "B2": 0.0, "B3": 0.0, "T1": 1.0, "T2": 2.0})
+    quotes = pd.DataFrame({"date": dates, "isin": "DE0001030583", "item": "REN", "value": yields})
+    other = quotes.assign(isin="DE0001030575")
+    if missing:
+        quotes.loc[50, "value"] = np.nan
+    _, pairs = B._timing_diagnostic({"linkers": pd.concat([quotes, other]), "bbk_sv": curve, "ecb_sv": curve})
+    for lag in (-1, 1):
+        assert pairs["2046", lag].shape == (2, 100)
+        x, y = pairs["2033", lag]
+        assert len(x) == len(y) == n
+        assert (B._lag_interval(x, y) is not None) == (n == 100)
 
 
 def test_lag_interval_uses_overlapping_ten_day_blocks():
-    x = np.arange(11)
+    x = np.arange(101)
     y = x.copy()
-    y[-1] = -10
-    # Two starts per block. The last block contributes only its first pair.
-    assert B._lag_interval(x, y) == pytest.approx((0.016578634512792314, 1.0))
+    y[-1] = -100
+    # Only the last of 92 possible block starts includes the outlier.
+    assert B._lag_interval(x, y) == pytest.approx((0.7641436, 1.0))
