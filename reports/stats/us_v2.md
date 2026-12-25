@@ -1,6 +1,6 @@
 # (a) Réplication US : Δ point mort US ~ Δlog Brent / WTI
 
-ΔT5YIE, ΔT10YIE (FRED, bp, jours de cotation US) ~ Δlog prix (%) ; Brent = `DCOILBRENTEU` (forward-fill ≤ 3 jours sur le calendrier US), WTI = `DCOILWTICO`. Régressions univariées, NW 5 lags (jour) / 4 (hebdo W-FRI). Les lignes euro reprennent la même spécification (Brent seul) sur le panel TARGET. Le WTI et les points morts US clôturent tous deux à New York.
+ΔT5YIE, ΔT10YIE (FRED, bp, jours de cotation US) ~ Δlog prix (%) ; Brent = `DCOILBRENTEU` (forward-fill ≤ 3 jours sur le calendrier US), WTI = `DCOILWTICO`. Régressions univariées, NW 5 lags (jour) / 4 (hebdo W-FRI). Les lignes euro reprennent la même spécification (Brent seul) sur le panel TARGET. Les points morts US sont relevés à New York ; le WTI est supposé l'être aussi.
 
 | fréq. | échantillon | cible | prix | spéc. | n | β | R² |
 |---|---|---|---|---|---|---|---|

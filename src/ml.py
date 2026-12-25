@@ -475,7 +475,7 @@ def cmd_features(target: str, market_lag: int) -> int:
     lines = [
         f"# Features ML — cible `{target}`" + (f" (market_lag={market_lag})" if market_lag else ""),
         "",
-        f"- {len(specs)} features, toutes datées t (info ≤ clôture de t). Panel {X.index.min().date()} → {X.index.max().date()}.",
+        f"- {len(specs)} features, toutes datées ≤ t (certaines sont connues après le prix be(t) : `docs/assumptions.md`). Panel {X.index.min().date()} → {X.index.max().date()}.",
         f"- Cible : y(t, h) = ({target}(t+h) − {target}(t))·100 bp, h ∈ {list(HORIZONS)} jours ouvrés TARGET "
         "(indexation positionnelle, NaN si l'un des deux niveaux manque).",
         f"- Début d'échantillon : {start.date()} = 1re date où ≥ {MIN_COVERAGE:.0%} des features sont non nulles "
@@ -486,8 +486,8 @@ def cmd_features(target: str, market_lag: int) -> int:
         f"{', '.join(s.name[5:-4] for s in specs if s.name.startswith('surp_'))}.",
         f"- Winsorisation {WINSOR_Q:.0%}/{1 - WINSOR_Q:.0%} des features `mkt_*` (dont TTF) avec les quantiles "
         "du train de chaque fold (transformateur `Prep` dans le pipeline), jamais sur l'échantillon complet.",
-        "- Horaires : futures Yahoo et points morts US clôturent après la Bundesbank ; ils sont connus à la "
-        "clôture (NY) de t, avant be(t+1). Contrôle de robustesse : `run --market-lag 1` décale toutes les "
+        "- Heures de relevé : les points morts US sont relevés après la Bundesbank, les futures Yahoo sont supposés l'être ; "
+        "leur valeur de t peut donc être postérieure à be(t). Contrôle de robustesse : `run --market-lag 1` décale toutes les "
         "features `mkt_*`/`us_*` d'un jour de plus.",
         "- `tgt_ecb_spread_l1` : la courbe BCE du jour t est publiée le lendemain → retard d'un jour.",
         "- `cal_bdays_to_hicp_ea_first_release` = jours jusqu'au prochain flash HICP EA, calculé par la seule règle "
@@ -663,14 +663,14 @@ def cmd_summary() -> int:
                                                    and r1.loc[(r.model, r.horizon), "dm_pvalue"] < 0.05)]
         if gone:
             lines.append(
-                "**Lecture** : ce gain vient du décalage des clôtures. Les features dominantes sont `us_be10y_d1`, "
-                "`us_be5y_d1` et `mkt_brent_fut_r1` (voir `importance.md`). Les points morts US (FRED) et les futures "
-                "Yahoo clôturent après la Bundesbank : leur mouvement de t, connu à la clôture NY de t, anticipe "
-                "le be Bundesbank de t+1. La prévision reste réalisable en temps réel à la clôture NY, mais ce n'est "
-                "pas un pouvoir prédictif des commodités ou des surprises. Avec ces features décalées d'un jour, "
-                "le gain disparaît : " + ", ".join(gone) + ".")
+                "**Lecture** : ce gain est compatible avec un décalage des heures de relevé (`docs/assumptions.md`). "
+                "Les features dominantes sont `us_be10y_d1`, "
+                "`us_be5y_d1` et `mkt_brent_fut_r1` (voir `importance.md`). Les points morts US (FRED) sont "
+                "relevés après la Bundesbank, les futures Yahoo sont supposés l'être : leur mouvement de t peut contenir "
+                "une information postérieure à be(t). Le constat n'établit pas la cause, car retarder d'un jour enlève "
+                "aussi une éventuelle information réelle. Avec ces features décalées d'un jour, le gain disparaît : " + ", ".join(gone) + ".")
     for path, label in ((OUT_DIR / "results_mlag1.csv", "Robustesse — features de marché décalées d'un jour de plus "
-                         "(élimine l'avance des clôtures US/futures sur la Bundesbank)"),
+                         "(relevées, ou supposées relevées, après la Bundesbank)"),
                         (OUT_DIR / "results_be_5y.csv", "Exploratoire — point mort DE 5y")):
         if path.exists():
             r = pd.read_csv(path)

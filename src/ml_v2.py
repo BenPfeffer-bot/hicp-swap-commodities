@@ -2,7 +2,7 @@
 
 Reprend le protocole de `src/ml.py` (features datées t, flashs interdits, TimeSeriesSplit gap ≥ h avant
 le hold-out, walk-forward à fenêtre croissante réestimé chaque mois) avec `--market-lag 1` par défaut :
-toute série de marché clôturant après la Bundesbank (Brent, futures, EURUSD, points morts US, VIX…)
+toute série de marché relevée, ou supposée relevée, après la Bundesbank (Brent, futures, EURUSD, points morts US, VIX…)
 entre décalée d'un jour ouvré.
 
 Horizons : 1, 5, 21 jours ouvrés TARGET (y = cible(t+h) − cible(t), bp) et cible hebdomadaire `1w`
@@ -80,8 +80,8 @@ NONLINEAR = ("lgbm", "rf", "et", "lgbm_tuned", "svr", "mlp")
 
 # Contrôles du panel v2 (stats, `data/work/stats/panel.md`), utilisés s'ils sont présents :
 # nom → (échelle vers bp/points, ajouter le niveau comme feature, règle de décalage).
-# `*_l1` = déjà décalés d'un jour ouvré par stats (clôture New York) : pris tels quels.
-# `de_nom*` = Svensson Bundesbank, même horaire que le point mort : contemporains.
+# `*_l1` = déjà décalés d'un jour ouvré par stats (relevés à New York) : pris tels quels.
+# `de_nom*` = Svensson Bundesbank, même heure que le point mort par hypothèse : contemporains.
 # `us_be*_l1` et `lp_wti_l1` ne sont pas repris : doublons de `us_*`/`mkt_wti_*` v1 décalés de market_lag.
 CONTROLS = {
     "vix_l1": (1.0, True, "l1"),
@@ -1110,7 +1110,7 @@ def cmd_summary() -> int:
     lines = ["# Synthèse L10 — ML v2 (point mort DE 10y)", ""]
     lines += [f"Hold-out {res.test_start.min()} → {res.test_end.max()} (inchangé v1), walk-forward mensuel à fenêtre "
               "croissante, réglage TimeSeriesSplit (5 plis, gap = h) avant le hold-out. `--market-lag 1` : toute série "
-              "de marché clôturant après la Bundesbank décalée d'un jour. 17 modèles (RW, AR, ridge, lasso, LightGBM "
+              "de marché relevée, ou supposée relevée, après la Bundesbank décalée d'un jour. 17 modèles (RW, AR, ridge, lasso, LightGBM "
               "v1, elastic net, random forest, extra trees, LightGBM réglé, SVR, MLP, MS-AR 2 régimes, ECM Brent, ECM "
               "Brent+TTF, VECM, moyenne, stacking méta-ridge sur prévisions hors échantillon). DM vs RW (HAC h−1, "
               "HLN), MCS de Hansen (α = 10 %, perte quadratique, bootstrap par blocs de max(h, 5) jours / 4 semaines). "
