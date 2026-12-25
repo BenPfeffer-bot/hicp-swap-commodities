@@ -593,9 +593,26 @@ def _lns_ref(d: pd.Timestamp, lns: pd.Series) -> float:
     return (1 - w) * lns[m0] + w * lns[m1]
 
 
+def _dated_first_releases() -> pd.DataFrame:
+    """Keep the original publication base. Earlier rebased rows can include revisions."""
+    from src import zc_curve as Z
+
+    f = pd.read_csv(Z.FIXINGS, dtype=str)
+    f = f[(f["vintage"] == "final") & (f["revision"] == "0")].dropna(subset=["published_on", "value"])
+    f["month"] = pd.to_datetime(f["ref_month"], format="%Y-%m")
+    original = np.where(f["month"] < Z.REBASE_MONTH, "2015=100", "2025=100")
+    f = f[f["base"] == original].set_index("month").sort_index()
+    if f.index.duplicated().any():
+        raise ValueError("Duplicate first releases for the same month")
+    f["day"] = pd.to_datetime(f["published_on"], utc=True).dt.tz_convert("Europe/Berlin").dt.date
+    f["value"] = f["value"].astype(float)
+    return f[["value", "base", "day"]]
+
+
 def adjust(b_raw: float, settle: pd.Timestamp, maturity: pd.Timestamp, trade: pd.Timestamp,
            hicp: pd.Series, lns: pd.Series,
-           known: Callable[[pd.Timestamp], pd.Timestamp] = last_known_month) -> tuple[float, float, float]:
+           known: Callable[[pd.Timestamp], pd.Timestamp] = last_known_month,
+           first: pd.DataFrame | None = None) -> tuple[float, float, float]:
     """Retourne (b_sa, b_lag_sa, delta_years).
 
     b_sa (cible principale) : fenêtre Ref(s) -> Ref(T), corrigée de la saisonnalité aux deux
@@ -603,7 +620,7 @@ def adjust(b_raw: float, settle: pd.Timestamp, maturity: pd.Timestamp, trade: pd
     b_sa = b_raw - (ln S_ref(T) - ln S_ref(s)) / τ. Varie continûment d'un jour à l'autre.
 
     b_raw (continu, %/an) mesure ln Ref(T)/Ref(s) / τ. La partie [Ref(s), I(L)] est déjà
-    connue (L = dernier HICPxT publié). I(L) se situe, en temps de référence, au 1er jour
+    connue (L = mois d’ancrage). I(L) se situe, en temps de référence, au 1er jour
     de L+3 : Δ = (L+3 - s) années. b_lag = (τ·b_raw - ln(I(L)/Ref(s))) / (τ - Δ).
     Saisonnalité : b_lag_sa = b_lag - (ln S_ref(T) - ln S(L)) / (τ - Δ).
     """
@@ -612,13 +629,17 @@ def adjust(b_raw: float, settle: pd.Timestamp, maturity: pd.Timestamp, trade: pd
     pos_L = L + pd.DateOffset(months=3)
     delta = (pos_L - settle).days / 365.25
     b_sa = b_raw - (_lns_ref(maturity, lns) - _lns_ref(settle, lns)) / tau * 100
-    # Un règlement TARGET peut tomber le mois suivant : si l'indice de référence réclame un mois > L,
-    # le lag est indisponible (NaN) plutôt que lu dans le futur ; b_sa n'en dépend pas.
-    if settle.day > 1 and (settle - pd.DateOffset(months=2)).to_period("M").to_timestamp() > L:
-        return b_sa, np.nan, delta
-    known = np.log(hicp[L] / _ref_index(settle, hicp))
+    if settle > pos_L:
+        next_month = L + pd.DateOffset(months=1)
+        if (first is None or settle >= pos_L + pd.DateOffset(months=1)
+                or L not in first.index or next_month not in first.index
+                or first.loc[L, "base"] != first.loc[next_month, "base"]
+                or max(first.loc[L, "day"], first.loc[next_month, "day"]) >= trade.date()):
+            return b_sa, np.nan, delta
+        hicp = first["value"]
+    log_ratio = np.log(hicp[L] / _ref_index(settle, hicp))
     rem = tau - delta
-    b_lag = (tau * b_raw / 100 - known) / rem * 100
+    b_lag = (tau * b_raw / 100 - log_ratio) / rem * 100
     b_lag_sa = b_lag - (_lns_ref(maturity, lns) - lns[L.month]) / rem * 100
     return b_sa, b_lag_sa, delta
 
@@ -669,16 +690,36 @@ def quote_consistency(linkers: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _lag_windows(hicp: pd.Series, first: pd.DataFrame) -> dict[pd.Timestamp, tuple[pd.Series, date]]:
+    """Full five-year windows and the last publication day of their 61 levels."""
+    from src import zc_curve as Z
+
+    strict = Z.load_fixings(Z.FIXINGS, strict=True)
+    windows = {}
+    for last in first.index:
+        months = pd.date_range(last - pd.DateOffset(years=_SEASONAL_YEARS), last, freq="MS")
+        days = first["day"].reindex(months)
+        if days.notna().all() and strict.reindex(months).notna().all() and hicp.reindex(months).notna().all():
+            windows[last] = seasonal_logs(strict, last), days.max()
+    return windows
+
+
 def bond_level(raw: dict[str, pd.DataFrame],
-               known: Callable[[pd.Timestamp], pd.Timestamp] = last_known_month) -> pd.DataFrame:
+               known: Callable[[pd.Timestamp], pd.Timestamp] = last_known_month,
+               *, lag_control: bool = False) -> pd.DataFrame:
     """Une ligne par (date, isin) : rendement réel, contrôle ISMA, points morts par titre.
     `known` : dernier mois HICPxT connu un jour de négociation."""
+    first = _dated_first_releases() if known is last_known_month else None
     lk = _wide_quotes(raw["linkers"])
     lk = lk.dropna(subset=["KCP"])
     qc = quote_consistency(raw["linkers"])
     bad = set(map(tuple, qc.loc[~qc["ok"], ["date", "isin"]].itertuples(index=False)))
     lk = lk[[(d, i) not in bad for d, i in zip(lk["date"], lk["isin"])]]
     hicp = raw["hicpxt"].set_index("month")["hicpxt"]
+    if lag_control:
+        if first is None:
+            raise ValueError("Lag control requires the m+2 convention")
+        windows = _lag_windows(hicp, first)
     bbk = raw["bbk_sv"].set_index("date")[SV_COLS]
     ecb = raw["ecb_sv"].set_index("date")[SV_COLS]
     lns_cache: dict[pd.Timestamp, pd.Series] = {}
@@ -696,11 +737,16 @@ def bond_level(raw: dict[str, pd.DataFrame],
         L = known(d)
         if L not in lns_cache:
             lns_cache[L] = seasonal_logs(hicp, L)
-        b_sa, b_lag, delta = adjust(b_raw, s, mat, d, hicp, lns_cache[L], known)
+        b_sa, b_lag, delta = adjust(b_raw, s, mat, d, hicp, lns_cache[L], known, first)
         b_ecb_sa = adjust(b_ecb, s, mat, d, hicp, lns_cache[L], known)[0] if np.isfinite(b_ecb) else np.nan
         rows.append({"date": d, "isin": isin, "resid_y": (mat - d).days / 365.25,
                      "ren": r.REN, "isma_check": isma_yield(isin, s, r.KCP),
+                     "lag_first_release": delta < 0 and np.isfinite(b_lag),
                      "b_raw": b_raw, "b_lag": b_lag, "b_sa": b_sa, "b_ecb_sa": b_ecb_sa, "delta_y": delta})
+        if lag_control:
+            window = windows.get(L)
+            rows[-1]["b_lag_control"] = (adjust(b_raw, s, mat, d, hicp, window[0], known, first)[1]
+                                          if window and window[1] < d.date() else np.nan)
     return pd.DataFrame(rows)
 
 
@@ -746,7 +792,7 @@ def interpolate_tenors(bl: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFram
         for T, start in L1_TENORS.items():
             rec = {"date": d, "tenor": f"{T}y", "issuer": "DE", "n_bonds": n, "flag_interp": False,
                    "bracket_gap_y": np.nan, "be_zc": np.nan, "be_zc_raw": np.nan, "be_zc_lag": np.nan,
-                   "be_zc_ecb": np.nan, "isin_lo": None, "isin_hi": None}
+                   "lag_first_release": False, "be_zc_ecb": np.nan, "isin_lo": None, "isin_hi": None}
             pair = canonical_pair(d, T, life) if d.date() >= date.fromisoformat(start) else None
             if g is not None and pair and pair[0] in g.index and pair[1] in g.index:
                 a, b = g.loc[pair[0]].copy(), g.loc[pair[1]].copy()
@@ -758,6 +804,7 @@ def interpolate_tenors(bl: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFram
                 rec.update(flag_interp=True, bracket_gap_y=b["resid_y"] - a["resid_y"],
                            isin_lo=a["isin"], isin_hi=b["isin"],
                            be_zc=float(np.expm1(ip("b_sa") / 100) * 100),
+                           lag_first_release=a.get("lag_first_release", False) and b.get("lag_first_release", False),
                            be_zc_lag=float(np.expm1(ip("b_lag") / 100) * 100),
                            be_zc_raw=float(np.expm1(ip("b_raw") / 100) * 100),
                            be_zc_ecb=float(np.expm1(ip("b_ecb_sa") / 100) * 100))
@@ -853,6 +900,39 @@ def cmd_build() -> int:
 
 
 # ---------------------------------------------------------------- diagnose
+def cmd_diagnose_lag() -> int:
+    raw = _load_raw()
+    bl = bond_level(raw, lag_control=True)
+    if bl.empty:
+        print("Aucun titre éligible. Seuil de 1 pb à 10 ans non vérifiable.")
+        return 0
+    missing = bl[bl["delta_y"] < 0]
+    recovered = missing[missing["lag_first_release"]]
+    print(f"Règlement après le 1er du mois suivant, {recovered['date'].nunique()}/{missing['date'].nunique()} "
+          f"dates et {len(recovered)}/{len(missing)} couples date-titre récupérés.")
+    dates = pd.DatetimeIndex(bl["date"].unique()).sort_values()
+    be = interpolate_tenors(bl, dates)
+    control = interpolate_tenors(bl.assign(b_lag=bl["b_lag_control"]), dates)
+    be["gap_bp"] = (control["be_zc_lag"] - be["be_zc_lag"]) * 100
+    print("be_zc_lag, saisonnalité sur cinq ans complets, premières publications moins série révisée.")
+    for tenor, g in be.groupby("tenor"):
+        gap = g["gap_bp"].dropna()
+        print(f"{tenor}, valeurs disponibles {g['be_zc_lag'].count()}, dates communes {len(gap)}", end="")
+        if gap.empty:
+            print(", écart indisponible.")
+        else:
+            peak = g.loc[gap.abs().idxmax(), "date"]
+            print(f", moyenne {gap.mean():+.3f} pb, maximum absolu {gap.abs().max():.3f} pb le {peak:%Y-%m-%d}.")
+    ten = be.loc[be["tenor"] == "10y", "gap_bp"].abs().max()
+    if pd.isna(ten):
+        print("Seuil de 1 pb à 10 ans non vérifiable.")
+    elif ten > 1:
+        print("Seuil de 1 pb dépassé à 10 ans. be_zc_lag ne doit entrer dans aucun test prédictif.")
+    else:
+        print("Seuil de 1 pb à 10 ans non dépassé.")
+    return 0
+
+
 def _missing_pricing_inputs(raw: dict[str, pd.DataFrame]) -> list[str]:
     quotes = raw["linkers"]
     prices = quotes.loc[(quotes["item"] == "KCP") & quotes["value"].notna(), "date"]
@@ -1492,7 +1572,7 @@ def cmd_diagnose_ns() -> int:
 
 def main(argv: list[str]) -> int:
     cmds = {"probe": cmd_probe, "fetch": cmd_fetch, "build": cmd_build, "diagnose": cmd_diagnose,
-            "diagnose-ns": cmd_diagnose_ns}
+            "diagnose-ns": cmd_diagnose_ns, "diagnose-lag": cmd_diagnose_lag}
     if not argv or argv[0] not in cmds or (len(argv) > 1 and argv[1:] != ["--refresh"]) \
             or (len(argv) > 1 and argv[0] != "fetch"):
         print(f"usage: python -m src.breakeven {{{'|'.join(cmds)}}} [--refresh pour fetch]", file=sys.stderr)

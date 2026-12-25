@@ -128,6 +128,8 @@ def load_breakeven(end: pd.Timestamp) -> pd.DataFrame:
         g = b.loc[b["tenor"] == t].set_index("date").sort_index()
         out[f"be_{t}"] = g["be_zc"]
         out[f"be_lag_{t}"] = g["be_zc_lag"]
+        if "lag_first_release" in g:
+            out[f"lag_first_release_{t}"] = g["lag_first_release"].astype("boolean").where(g["be_zc_lag"].notna())
         out[f"be_ecb_{t}"] = g["be_zc_ecb"]
         out[f"be_gap_{t}"] = g["bracket_gap_y"]
         # L8 : point mort sur courbe réelle Nelson-Siegel ajustée (si breakeven l'a produit)
@@ -172,6 +174,8 @@ def build_panel(end=None) -> pd.DataFrame:
         for c in ("be", "be_lag", "be_ecb", "be_gap"):
             cols[f"{c}_{t}"] = be[f"{c}_{t}"]
         cols[f"dbe_{t}"] = be[f"be_{t}"].diff() * 100.0  # bp
+        if f"lag_first_release_{t}" in be:
+            cols[f"lag_first_release_{t}"] = be[f"lag_first_release_{t}"]
         cols[f"dbe_lag_{t}"] = be[f"be_lag_{t}"].diff() * 100.0
         cols[f"dbe_ecb_{t}"] = be[f"be_ecb_{t}"].diff() * 100.0
         for c in ("be_ns", "be_ns_ecb"):
@@ -234,6 +238,7 @@ def build_panel(end=None) -> pd.DataFrame:
 def column_groups(panel: pd.DataFrame) -> dict[str, list[str]]:
     groups = {
         "point mort (%, clôture t)": [c for c in panel if c.startswith(("be_",))],
+        "lag récupéré sur premières publications": [c for c in panel if c.startswith("lag_first_release_")],
         "Δ point mort (bp, t−1→t)": [c for c in panel if c.startswith("dbe_")],
         "log-prix (ffill ≤ 3 j)": [c for c in panel if c.startswith("lp_")],
         "rendements log (t−1→t)": [c for c in panel if c.startswith("r_")],
