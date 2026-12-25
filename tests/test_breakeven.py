@@ -293,3 +293,47 @@ def test_diagnose_ns_keeps_findings_independent_of_timing(tmp_path, monkeypatch,
         assert "3. La corrélation" in conclusion
         assert "**décalage d'horaire**" in conclusion
         assert "La correction de Dimson" in conclusion
+
+
+def test_diagnose_ns_reports_unavailable_jumps_without_daily_changes(tmp_path, monkeypatch):
+    report = _diagnose_ns_report(tmp_path, monkeypatch, "2017-06-01", False)
+    table = report.split("| Tenor | Jours communs")[1].split("Bruit")[0]
+    row = next(line for line in table.splitlines() if line.startswith("| 5y | 0 |"))
+    assert row.split(" | ")[5] == "indisponible"
+    assert "- 5y : indisponible" in report.split("## Sauts")[1]
+    assert "5y **Critère L8 non évaluable**" in report
+    assert "Pas de recommandation" in report and "données manquantes" in report
+
+
+def test_diagnose_ns_keeps_failed_checks_despite_a_missing_window(tmp_path, monkeypatch):
+    report = _diagnose_ns_report(tmp_path, monkeypatch, "2022-06-01", False)
+    variants = report.split("## Variantes")[1].split("## Sauts")[0]
+    assert "10y sur toute la période de +0.000 à +0.000" in variants
+    assert "5y depuis le 2023-04-17 indisponible" in variants
+    assert "Aucune variante ne bat" not in variants
+    criterion, conclusion = report.split("## Critère L8")[1].split("## Conclusion")
+    assert criterion.count("depuis le 2023-04-17 indisponible") == 2
+    assert "nan" not in criterion
+    assert conclusion.count("**Critère L8 non atteint**") == 2
+    assert "garder `be_zc`" in conclusion
+    assert "-9.5 bp" in conclusion
+    assert "-0.445" in conclusion
+
+
+def test_diagnose_ns_compares_each_tenor_and_variant_to_its_reference(tmp_path, monkeypatch):
+    quality = B.ns_quality
+
+    def measured(be, T, start):
+        q = quality(be, T, start)
+        q.update(ns_vs_nsecb_all_d=0.8, zc_vs_zcecb_all_d=0.5, gap_mean_bp=2.0,
+                 ns_vs_nsecb_post2023_d=0.7 if T == 10 else 0.4, zc_vs_zcecb_post2023_d=0.6)
+        return q
+
+    monkeypatch.setattr(B, "ns_quality", measured)
+    report = _diagnose_ns_report(tmp_path, monkeypatch, "2024-06-03", False)
+    assert "10y sur toute la période de +0.300 à +0.300" in report
+    assert "5y depuis le 2023-04-17 de -0.200 à -0.200" in report
+    conclusion = report.split("## Conclusion")[1]
+    assert "10y **Critère L8 atteint**" in conclusion
+    assert "5y **Critère L8 non atteint**" in conclusion
+    assert "garder `be_zc`" not in conclusion
