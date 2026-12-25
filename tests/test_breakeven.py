@@ -288,7 +288,8 @@ def test_diagnose_ns_keeps_findings_independent_of_timing(tmp_path, monkeypatch,
         assert "les cotations Bundesbank sont relevées" not in conclusion
         assert "Dimson" not in conclusion
     else:
-        assert "corrélation nulle aux décalages ±1" in report
+        assert report.count("| corrélation présente |") == 4
+        assert "corrélation nulle" not in report
         assert "Trois constats" in conclusion
         assert "3. La corrélation" in conclusion
         assert "**décalage d'horaire**" in conclusion
@@ -337,3 +338,63 @@ def test_diagnose_ns_compares_each_tenor_and_variant_to_its_reference(tmp_path, 
     assert "10y **Critère L8 atteint**" in conclusion
     assert "5y **Critère L8 non atteint**" in conclusion
     assert "garder `be_zc`" not in conclusion
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_lag_interval_keeps_strong_pairs_together(sign):
+    x, noise = np.random.default_rng(42).normal(size=(2, 300))
+    lo, hi = B._lag_interval(x, sign * x + 0.2 * noise)
+    assert 0.9 < sign * lo <= 1 and 0.9 < sign * hi <= 1
+    assert B._lag_verdict((lo, hi)) == "corrélation présente"
+
+
+@pytest.mark.parametrize("case", ["short", "constant", "nan"])
+def test_lag_interval_unavailable(case):
+    x = np.arange(9 if case == "short" else 30, dtype=float)
+    y = x.copy()
+    if case == "constant":
+        y[:] = 0.1
+    if case == "nan":
+        y[3] = np.nan
+    assert B._lag_interval(x, y) is None
+    assert B._lag_verdict(None) == "non évaluable"
+
+
+@pytest.mark.parametrize("interval", [(-0.15, 0.01), (0.05, 0.15), (-0.10, 0.10), (0.10, 0.3)])
+def test_lag_interval_touching_or_crossing_margin_is_inconclusive(interval):
+    assert B._lag_verdict(interval) == "non tranché"
+
+
+def test_diagnose_ns_requires_all_four_equivalences(tmp_path, monkeypatch):
+    _diagnose_ns_report(tmp_path, monkeypatch, "2024-06-03", False)
+    base = B._load_raw()
+    others = base["linkers"][~base["linkers"]["isin"].isin(["DE0001030583", "DE0001030575"])]
+    dates = pd.bdate_range("2021-03-01", periods=1500)
+    nominal, first, second = np.random.default_rng(7).normal(size=(3, len(dates)))
+    curve = pd.DataFrame({"date": dates, "B0": np.cumsum(nominal) / 100, "B1": 0.0, "B2": 0.0,
+                          "B3": 0.0, "T1": 1.0, "T2": 2.0})
+
+    def report(changes):
+        quotes = pd.concat([pd.DataFrame({"date": dates, "isin": isin, "item": "REN", "value": np.cumsum(delta)})
+                            for isin, delta in (("DE0001030583", changes), ("DE0001030575", second))])
+        raw = {**base, "linkers": pd.concat([others, quotes]), "bbk_sv": curve, "ecb_sv": curve}
+        monkeypatch.setattr(B, "_load_raw", lambda: raw)
+        assert B.cmd_diagnose_ns() == 0
+        return B.NS_MD.read_text().split("## Synchronisation")[1].split("## Variantes")[0]
+
+    independent = report(first)
+    assert independent == report(first)
+    assert independent.count("| pas de corrélation au-delà de ±0,10 |") == 4
+    assert "Ensemble des quatre décalages : pas de corrélation au-delà de ±0,10" in independent
+    first[1:] = -nominal[:-1]
+    mixed = report(first)
+    assert mixed.count("| pas de corrélation au-delà de ±0,10 |") == 3
+    assert "| 2033 | +1 | [-1.000, -1.000] | corrélation présente |" in mixed
+    assert "Ensemble des quatre décalages : pas de corrélation" not in mixed
+
+
+def test_diagnose_ns_reports_unavailable_lags(tmp_path, monkeypatch):
+    report = _diagnose_ns_report(tmp_path, monkeypatch, "2024-06-03", True)
+    assert report.count("| 2033 |") == 2
+    assert report.count("| indisponible | non évaluable |") == 2
+    assert "Ensemble des quatre décalages : pas de corrélation" not in report
