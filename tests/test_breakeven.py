@@ -295,7 +295,17 @@ def test_diagnose_ns_keeps_findings_independent_of_timing(tmp_path, monkeypatch,
         assert "La correction de Dimson" in conclusion
 
 
-def test_diagnose_ns_does_not_judge_a_missing_window(tmp_path, monkeypatch):
+def test_diagnose_ns_reports_unavailable_jumps_without_daily_changes(tmp_path, monkeypatch):
+    report = _diagnose_ns_report(tmp_path, monkeypatch, "2017-06-01", False)
+    table = report.split("| Tenor | Jours communs")[1].split("Bruit")[0]
+    row = next(line for line in table.splitlines() if line.startswith("| 5y | 0 |"))
+    assert row.split(" | ")[5] == "indisponible"
+    assert "- 5y : indisponible" in report.split("## Sauts")[1]
+    assert "5y **Critère L8 non évaluable**" in report
+    assert "Pas de recommandation" in report and "données manquantes" in report
+
+
+def test_diagnose_ns_keeps_failed_checks_despite_a_missing_window(tmp_path, monkeypatch):
     report = _diagnose_ns_report(tmp_path, monkeypatch, "2022-06-01", False)
     variants = report.split("## Variantes")[1].split("## Sauts")[0]
     assert "10y sur toute la période de +0.000 à +0.000" in variants
@@ -304,9 +314,8 @@ def test_diagnose_ns_does_not_judge_a_missing_window(tmp_path, monkeypatch):
     criterion, conclusion = report.split("## Critère L8")[1].split("## Conclusion")
     assert criterion.count("depuis le 2023-04-17 indisponible") == 2
     assert "nan" not in criterion
-    assert conclusion.count("**Critère L8 non évaluable**") == 2
-    assert "Critère L8 non atteint" not in conclusion
-    assert "garder `be_zc`" not in conclusion
+    assert conclusion.count("**Critère L8 non atteint**") == 2
+    assert "garder `be_zc`" in conclusion
     assert "-9.5 bp" in conclusion
     assert "-0.445" in conclusion
 
