@@ -365,6 +365,21 @@ def test_lag_interval_touching_or_crossing_margin_is_inconclusive(interval):
     assert B._lag_verdict(interval) == "non tranché"
 
 
+@pytest.mark.parametrize(
+    "interval, expected",
+    [
+        ((-0.10, 0.05), "non tranché"),
+        ((-0.05, 0.10), "non tranché"),
+        ((-0.3, -0.10), "non tranché"),
+        ((-0.0999, 0.0999), "pas de corrélation au-delà de ±0,10"),
+        ((0.1001, 0.3), "corrélation présente"),
+        ((-0.3, -0.1001), "corrélation présente"),
+    ],
+)
+def test_lag_verdict_uses_strict_bounds_before_rounding(interval, expected):
+    assert B._lag_verdict(interval) == expected
+
+
 def test_diagnose_ns_requires_all_four_equivalences(tmp_path, monkeypatch):
     _diagnose_ns_report(tmp_path, monkeypatch, "2024-06-03", False)
     base = B._load_raw()
