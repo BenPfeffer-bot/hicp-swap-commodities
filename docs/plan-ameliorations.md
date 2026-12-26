@@ -24,7 +24,7 @@ Lu : `README.md`, `docs/assumptions.md`, `reports/ml/JOURNAL.md`, `reports/ml/su
 | Artefacts versionnés | **Confirmé** | Le commit `f80eb98` ignore `reports/ml/*.parquet`, mais `predictions.parquet`, `predictions_be_5y.parquet` et `predictions_mlag1.parquet` restent suivis : `.gitignore` n'agit pas sur un fichier déjà suivi. `reports/` = 50 fichiers suivis, 2,0 Mo. |
 | Package nommé `src` | **Confirmé, à ne pas corriger** | `from src import …` et `python -m src.x` partout (tests, README). Renommer touche tout et n'apporte rien tant qu'aucun autre repo n'importe ce code. |
 | Le ML quotidien ne bat pas la marche aléatoire | **Confirmé** | `JOURNAL.md` : 7 essais, ~200 tests de Diebold-Mariano, aucun gain après correction ; le hold-out a été vu à chaque essai. |
-| Event study intrajournalière | **Infaisable sur données publiques** | La Bundesbank publie un relevé par jour, pris à une heure non documentée. Il n'existe aucune cotation Bund€i intrajournalière publique : il faudrait des données sous licence (décision de Ben). |
+| Event study intrajournalière | **Infaisable sur données publiques** | La Bundesbank publie un relevé par jour, pris vers midi (heure exacte non documentée). Il n'existe aucune cotation Bund€i intrajournalière publique : il faudrait des données sous licence (décision de Ben). |
 | Passer en hebdo | **Déjà fait** | Cible hebdo en ML (JOURNAL #4), recoupement hebdo dans toute la stats v2. Pas un nouvel axe. |
 | Point mort FR/IT | **Bloqué** | AFT derrière Cloudflare, pas de série BTP€i journalière publique (`docs/assumptions.md`, NO-GO L0). Seule voie : un export manuel par Ben dans `data/raw/linkers/manual/` (incident AFT). |
 | iice comme source de fixings | **Confirmé** | L'audit du 2026-12-09 relevait un champ `published_on` vide sur les 697 lignes de `data/fixings/HICPXT_EA.csv` depuis 1999-12, chacune avec sa source et son `vintage` (646 `final`, 51 `revised`). Dans la [copie du 2026-12-23](../vendor/iice/HICPXT_EA.csv), `published_on` indique la date de première publication pour 131 mois, de janvier 2016 à novembre 2026. Avant 2016, cette date reste inconnue (voir [ADR 0003](adr/0003-fixings-publication-label.md)). Les 5 Bund€i de `breakeven.py` (`DE0001030542/559/567/575/583`) sont décrits dans `iice/data/instruments/`, avec des golden tests Finanzagentur. |
@@ -107,8 +107,9 @@ Deux formes comparées :
 - **Pourquoi** : le calcul du ratio d'indexation n'est vérifié aujourd'hui contre aucune source officielle ; iice l'est (golden tests).
 
 ### A11 — Heure du relevé Bundesbank (S, sonde)
-- **Quoi** : établir à quelle heure la Bundesbank relève les cotations Bund€i (documentation de la série BBSSY), à comparer avec les publications (Eurostat 11:00 CET, US CPI 14:30 CET). Tester, par indicateur, si la réaction se lit en t ou en t+1.
-- **Pourquoi** : la corrélation mesurée dans les statistiques v2 passe de 0,50 en journalier à 0,69 sur deux jours. Vérifier les heures de relevé permettrait d’examiner l’hypothèse d’un décalage horaire. La différence de corrélation ne suffit pas à l’établir.
+- **Fait** : relevé « vers midi », avant le CPI américain (8 h 30 à New York) et, sauf surprise sur l'heure exacte, après l'IPCH d'Eurostat (11 h à Luxembourg) ; sources dans `docs/assumptions.md`, « Panel et look-ahead ».
+- **Reste ouvert** : l'heure exacte. Tester, par indicateur, si la réaction se lit en t ou en t+1.
+- **Pourquoi** : la corrélation mesurée dans les statistiques v2 passe de 0,50 en journalier à 0,69 sur deux jours. Un décalage des heures de relevé est une hypothèse. La différence de corrélation ne suffit pas à l’établir.
 
 ### R1 — Test prospectif gelé (S à monter)
 - **Quoi** : figer aujourd'hui 2 ou 3 modèles (RW, ECM be–Brent, meilleur linéaire) et leurs hyperparamètres dans un fichier daté, puis noter chaque semaine leurs prévisions sur les données postérieures au 2026-11-27, sans jamais réajuster. Le calendrier d'iice (2024-12 → 2027-11) donne les dates finales à venir.

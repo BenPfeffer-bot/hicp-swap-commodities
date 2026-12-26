@@ -6,13 +6,13 @@ Usage :
 - FRED (`T5YIE`, `T10YIE`, `DEXUSEU`, `VIXCLS`, `DCOILWTICO`) : cache brut dans `data/raw/controls/<clé>.parquet`.
   Fetch idempotent : une série en cache n'est pas retéléchargée (sauf `--refresh`).
 - Taux nominaux DE 5y/10y : zéro-coupon Svensson Bundesbank, calculés à partir de
-  `data/raw/nominal/bbk_svensson.parquet` (lecture seule ; même émetteur et même horaire que les Bund€i).
+  `data/raw/nominal/bbk_svensson.parquet` (lecture seule ; même émetteur que les Bund€i, même heure par hypothèse).
 - VSTOXX : pas de source gratuite aux conditions d'utilisation claires (STOXX réserve l'historique aux
   licenciés) → VIX (`VIXCLS`) à la place.
 
 Sortie : `data/processed/controls.parquet`, format long (date, series, value, unit, source, after_bbk).
-`after_bbk = True` : la série clôture après les cotations Bundesbank (New York) ; le panel la décale d'un
-jour ouvré TARGET (`*_l1`).
+`after_bbk = True` : série traitée comme relevée après la Bundesbank (sourcé, ou supposé pour le WTI : voir
+`docs/assumptions.md`, « Panel et look-ahead ») ; le panel la décale d'un jour ouvré TARGET (`*_l1`).
 
 La clé FRED est lue dans `.env` (FRED_API_KEY) ; elle n'est jamais affichée ni écrite dans un message d'erreur.
 """
@@ -50,11 +50,11 @@ class Ctrl:
 
 
 FRED = [
-    Ctrl("us_be5y", "T5YIE", "%", True, "point mort US 5y (Treasury/TIPS, clôture New York)"),
-    Ctrl("us_be10y", "T10YIE", "%", True, "point mort US 10y (Treasury/TIPS, clôture New York)"),
-    Ctrl("eurusd_ny", "DEXUSEU", "USD par EUR", True, "EURUSD, midi New York (18:00 CET)"),
-    Ctrl("vix", "VIXCLS", "points", True, "VIX, clôture Chicago (VSTOXX : pas de source gratuite claire)"),
-    Ctrl("wti", "DCOILWTICO", "USD/bbl", True, "WTI Cushing spot (EIA), clôture New York"),
+    Ctrl("us_be5y", "T5YIE", "%", True, "point mort US 5y (Treasury/TIPS, vers 15:30 New York)"),
+    Ctrl("us_be10y", "T10YIE", "%", True, "point mort US 10y (Treasury/TIPS, vers 15:30 New York)"),
+    Ctrl("eurusd_ny", "DEXUSEU", "USD par EUR", True, "EURUSD, midi New York"),
+    Ctrl("vix", "VIXCLS", "points", True, "VIX, séance jusqu'à 16:15 New York (VSTOXX : pas de source gratuite claire)"),
+    Ctrl("wti", "DCOILWTICO", "USD/bbl", True, "WTI Cushing spot (EIA), heure non trouvée"),
 ]
 NOMINAL_TENORS = {"de_nom5y": 5.0, "de_nom10y": 10.0}
 

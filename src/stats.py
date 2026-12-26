@@ -432,8 +432,8 @@ def cmd_passthrough(panel: pd.DataFrame) -> None:
            "erreurs Newey-West avec h lags (hebdo : h lags, h ∈ {1, 4} semaines). Échantillon à partir du "
            "2017-10-23 (début du TTF). Sous-périodes : avant 2021 / 2021-2023 / après 2023. "
            "Cellule = coefficient (t HAC) et étoiles (10/5/1 %).", "",
-           "Timing : les futures Yahoo clôturent après la Bundesbank ; en journalier h=1, une partie du "
-           "rendement de t est postérieure au be(t), ce qui peut atténuer le coefficient (non testé) ; l'hebdo est la référence.", ""]
+           "Timing : les futures Yahoo sont supposés relevés après la Bundesbank ; en journalier h=1, une partie du "
+           "rendement de t serait alors postérieure au be(t), ce qui peut atténuer le coefficient (non testé) ; l'hebdo est la référence.", ""]
     specs = [("jour", lambda tt: daily_frame(panel, tt), [1, 5, 21], lambda h: h),
              ("hebdo", lambda tt: weekly_frame(panel, tt), [1, 4], lambda h: max(h, 1))]
     for t in TENORS:
@@ -703,7 +703,7 @@ def cmd_summary(panel: pd.DataFrame) -> None:
         f"{pp(egb_w)} (hebdo), Johansen rang {jb} ; avec le TTF, p {pp(egt_d)} / {pp(egt_w)}, rang {jt}. "
         f"Granger en hebdo (Wald HAC) : Brent p {pp(g_w['brent'])}, cuivre p {pp(g_w['copper'])}, "
         f"TTF p {pp(g_w['ttf'])}. En journalier, {n_sig_d}/6 séries « causent » Δbe à 5 %, ce qui peut venir en "
-        "partie des clôtures non synchrones (futures US après la Bundesbank) et du bruit du point mort.",
+        "partie de relevés non synchrones (futures supposés relevés après la Bundesbank) et du bruit du point mort.",
         f"4. **Les corrélations sont instables et nettement plus fortes en hebdo** : Δbe–Brent "
         f"{f(cb[0]['d'])} / {f(cb[1]['d'])} / {f(cb[2]['d'])} en journalier contre {f(cb[0]['w'])} / {f(cb[1]['w'])} / "
         f"{f(cb[2]['w'])} en hebdo (avant 2021 / 2021-2023 / après 2023). À rapporter par sous-période, jamais en "
@@ -727,8 +727,8 @@ def cmd_summary(panel: pd.DataFrame) -> None:
         "- **Surprises** : réel − AR(p), sans consensus ; une partie était anticipée, ce qui biaise les β vers 0.",
         "- **Dates `rule`** (flashs, PPI, enquêtes de la Commission) : ±1-2 jours ouvrés ; la fenêtre [−1,+1] "
         "n'absorbe que ±1 jour. Flashs : `actual` = valeur finale (erreur de mesure).",
-        "- **Prix** : futures Yahoo non ajustés du roll (TTF : 114 jours avec |r| > 10 %, winsorisés), clôtures US "
-        "postérieures à la Bundesbank ; régressions contemporaines, sans identification causale.",
+        "- **Prix** : futures Yahoo non ajustés du roll (TTF : 114 jours avec |r| > 10 %, winsorisés), supposés "
+        "relevés après la Bundesbank ; régressions contemporaines, sans identification causale.",
         "",
         "Détails : `descriptive.md`, `cointegration.md`, `passthrough.md`, `events.md` et figures PNG dans "
         "`reports/stats/`.",

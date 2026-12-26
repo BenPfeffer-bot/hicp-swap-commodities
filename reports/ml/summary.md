@@ -25,9 +25,9 @@ Hold-out 2024-11-28 → 2026-11-26 (2 dernières années, jamais vu pendant le t
 ## Verdict
 Battent la RW (DM < 0, p < 0,05) : ridge h=1 (RMSE 2.77 vs 3.03 bp, p=0.002), lasso h=1 (RMSE 2.81 vs 3.03 bp, p=0.001), lgbm h=1 (RMSE 2.83 vs 3.03 bp, p=0.001), lasso h=5 (RMSE 5.78 vs 5.86 bp, p=0.048).
 Meilleur ratio RMSE/RW : ridge h=1 (2.77 vs 3.03 bp, DM p=0.002, hit rate 0.66).
-**Lecture** : ce gain vient du décalage des clôtures. Les features dominantes sont `us_be10y_d1`, `us_be5y_d1` et `mkt_brent_fut_r1` (voir `importance.md`). Les points morts US (FRED) et les futures Yahoo clôturent après la Bundesbank : leur mouvement de t, connu à la clôture NY de t, anticipe le be Bundesbank de t+1. La prévision reste réalisable en temps réel à la clôture NY, mais ce n'est pas un pouvoir prédictif des commodités ou des surprises. Avec ces features décalées d'un jour, le gain disparaît : ridge h=1 (p=0.73, R² +0.002), lasso h=1 (p=0.86, R² -0.000), lgbm h=1 (p=0.33, R² +0.011), lasso h=5 (p=0.89, R² -0.001).
+**Lecture** : ce gain est compatible avec un décalage des heures de relevé (`docs/assumptions.md`). Les features dominantes sont `us_be10y_d1`, `us_be5y_d1` et `mkt_brent_fut_r1` (voir `importance.md`). Les points morts US (FRED) sont relevés après la Bundesbank, les futures Yahoo sont supposés l'être : leur mouvement de t peut contenir une information postérieure à be(t). Le constat n'établit pas la cause, car retarder d'un jour enlève aussi une éventuelle information réelle. Avec ces features décalées d'un jour, le gain disparaît : ridge h=1 (p=0.73, R² +0.002), lasso h=1 (p=0.86, R² -0.000), lgbm h=1 (p=0.33, R² +0.011), lasso h=5 (p=0.89, R² -0.001).
 
-## Robustesse — features de marché décalées d'un jour de plus (élimine l'avance des clôtures US/futures sur la Bundesbank)
+## Robustesse — features de marché décalées d'un jour de plus (relevées, ou supposées relevées, après la Bundesbank)
 **Aucun modèle ne bat la marche aléatoire** (aucun DM < 0 avec p < 0,05).
 RMSE/RW par horizon (meilleur modèle) : h=1 lgbm 0.995, h=5 lasso 1.000, h=21 ar 0.996.
 

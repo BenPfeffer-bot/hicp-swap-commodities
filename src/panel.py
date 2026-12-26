@@ -1,11 +1,12 @@
-"""Panel journalier (L4) : jours ouvrés TARGET, features utilisables à la clôture de t.
+"""Panel journalier (L4) : jours ouvrés TARGET, features datées ≤ t.
 
 Usage : uv run python -m src.panel build
 
 Règles de timing (décisions du 2026-11-30) :
-- point mort et prix = clôture de t ; Δbe(t) = be(t) − be(t−1) (jours ouvrés TARGET consécutifs) ;
-- une publication à release_date = t est connue avant la clôture de t ; publication un jour non
-  ouvré TARGET → rattachée au jour ouvré TARGET suivant ;
+- point mort et prix = relevé du jour t (heures : `docs/assumptions.md`, « Panel et look-ahead ») ;
+  Δbe(t) = be(t) − be(t−1) (jours ouvrés TARGET consécutifs) ;
+- une publication à release_date = t est datée t, même si elle sort après le prix Bundesbank de t (CPI américain,
+  décision BCE) ; publication un jour non ouvré TARGET → rattachée au jour ouvré TARGET suivant ;
 - prix : dernière observation à une date ≤ t, forward-fill limité à 3 jours ouvrés TARGET, NaN au-delà ;
 - point mort : jamais forward-fillé (NaN si la paire de titres encadrante n'est pas cotée).
 
@@ -43,13 +44,13 @@ PRICES = {
     "wheat": "wheat",
     "copper": "copper",
     "gold": "gold",
-    "eurusd": "eurusd_ecb",      # fixing BCE 14:15 CET (USD par EUR)
+    "eurusd": "eurusd_ecb",      # fixing BCE, vers 14:10 à Francfort (USD par EUR)
 }
 RATES = {"us_be10y": "us_be10y", "us_be5y": "us_be5y"}  # en %, FRED T10YIE / T5YIE
 TENORS = ("10y", "5y")
 CTRL_PATH = ROOT / "data/processed/controls.parquet"
 # contrôles (src/data_controls.py) : clé -> (type, préfixe). "rate" : niveau + Δ en bp ; "level" : niveau + Δ ;
-# "price" : log-niveau + rendement log. Séries after_bbk (New York) décalées d'un jour ouvré TARGET (_l1).
+# "price" : log-niveau + rendement log. Séries after_bbk décalées d'un jour ouvré TARGET (_l1).
 CONTROLS = {
     "us_be10y": "rate", "us_be5y": "rate", "vix": "level", "eurusd_ny": "price", "wti": "price",
     "de_nom10y": "rate", "de_nom5y": "rate",
@@ -196,8 +197,8 @@ def build_panel(end=None) -> pd.DataFrame:
         cols[col] = x
         cols[f"d_{col}"] = x.diff() * 100.0  # bp
 
-    # contrôles : séries New York décalées d'un jour ouvré TARGET (valeur à t = dernière clôture ≤ t−1) ;
-    # taux nominaux DE (Bundesbank, même horaire que le point mort) contemporains, sans forward-fill
+    # contrôles : séries after_bbk décalées d'un jour ouvré TARGET (valeur à t = dernière valeur datée ≤ t−1) ;
+    # taux nominaux DE (Bundesbank, même heure que le point mort par hypothèse) contemporains, sans forward-fill
     ctrl = load_controls(end)
     for key, kind in CONTROLS.items():
         g = ctrl.loc[ctrl["series"] == key]
@@ -239,7 +240,7 @@ def build_panel(end=None) -> pd.DataFrame:
 
 def column_groups(panel: pd.DataFrame) -> dict[str, list[str]]:
     groups = {
-        "point mort (%, clôture t)": [c for c in panel if c.startswith(("be_",))],
+        "point mort (%, relevé du jour t)": [c for c in panel if c.startswith(("be_",))],
         "lag récupéré sur premières publications": [c for c in panel if c.startswith("lag_first_release_")],
         "variation utilisant un lag récupéré": [c for c in panel if c.startswith("dlag_first_release_")],
         "Δ point mort (bp, t−1→t)": [c for c in panel if c.startswith("dbe_")],
@@ -302,18 +303,19 @@ def write_report(panel: pd.DataFrame) -> Path:
         "TARGET sert au jour TARGET suivant. `lp_wti` NaN le 2020-04-20 (prix négatif). `r_*` = rendements log "
         "(non winsorisés : la winsorisation du TTF se fait dans l'analyse, car des quantiles plein échantillon "
         "seraient du look-ahead dans le panel).",
-        "- Publications : `rel_<ind>` = 1 le 1er jour TARGET ≥ `release_date` (Eurostat 11:00 CET, US CPI 14:30 CET : "
-        "connues avant la clôture de t) ; `surp_z_<ind>` = `surprise_z` ce jour-là, 0 sinon (et 0 si `surprise_z` "
+        "- Publications : `rel_<ind>` = 1 le 1er jour TARGET ≥ `release_date` (IPCH d'Eurostat, 11 h à Luxembourg : avant midi, "
+        "mais l'heure exacte du prix Bundesbank est inconnue ; CPI américain, 8 h 30 à New York, et décision BCE : après le prix "
+        "du jour t) ; `surp_z_<ind>` = `surprise_z` ce jour-là, 0 sinon (et 0 si `surprise_z` "
         "est NaN en début d'historique).",
-        "- Horaires de clôture : les futures Yahoo (BZ=F, TTF=F, ZW=F, HG=F, GC=F) et les points morts US (FRED) "
-        "clôturent après les cotations Bundesbank : en contemporain, une partie de r(t) est postérieure au be(t). "
-        "Pour la prévision, utiliser les features ≤ t pour Δbe(t+1…t+h), ce qui est sans ambiguïté.",
-        "- Contrôles (`src/data_controls.py`, `controls.parquet`) : les séries clôturant à New York (points morts US "
-        "T5YIE/T10YIE, EURUSD DEXUSEU midi NY, VIX, WTI DCOILWTICO) entrent décalées d'un jour ouvré TARGET (`*_l1` : "
-        "valeur à t = dernière clôture datée ≤ t−1, ffill ≤ 3 jours) ; `d_vix_l1` en points. `de_nom10y`/`de_nom5y` = "
-        "zéro-coupon Svensson Bundesbank (même horaire que le point mort), contemporains, sans forward-fill. "
+        "- Heures de relevé (`docs/assumptions.md`) : les points morts US (FRED) sont relevés après la Bundesbank, les futures "
+        "Yahoo (BZ=F, TTF=F, ZW=F, HG=F, GC=F) sont supposés l'être : en contemporain, une partie de r(t) peut être "
+        "postérieure au be(t).",
+        "- Contrôles (`src/data_controls.py`, `controls.parquet`) : les séries de New York (points morts US "
+        "T5YIE/T10YIE, EURUSD DEXUSEU midi NY, VIX ; WTI DCOILWTICO par hypothèse) entrent décalées d'un jour ouvré TARGET (`*_l1` : "
+        "valeur à t = dernière valeur datée ≤ t−1, ffill ≤ 3 jours) ; `d_vix_l1` en points. `de_nom10y`/`de_nom5y` = "
+        "zéro-coupon Svensson Bundesbank (même heure que le point mort par hypothèse), contemporains, sans forward-fill. "
         "VSTOXX absent (pas de source gratuite claire) : VIX. `us_be*`/`d_us_be*` sans `_l1` = contemporains (v1), "
-        "postérieurs à la clôture Bundesbank.",
+        "relevés après la Bundesbank.",
         "- `be_ns_*` (si présent) = point mort sur courbe réelle Nelson-Siegel ajustée (L8), `be_ns_ecb_*` = idem "
         "sur courbe nominale BCE ; jamais forward-fillés.",
         "- **ML : les features `*_flash` sont interdites** (`actual` = valeur finale, publiée ~2 semaines après le flash).",
