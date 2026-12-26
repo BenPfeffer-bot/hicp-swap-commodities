@@ -303,13 +303,20 @@ def eg_test(df: pd.DataFrame, y: str, xs: list[str], maxlag: int) -> dict:
 def johansen_test(df: pd.DataFrame, maxlags: int) -> dict:
     p = aic_lags(df, maxlags)
     j = coint_johansen(df.values, det_order=0, k_ar_diff=max(p - 1, 0))
+    trace = j.lr1
+    if p == 1:
+        # statsmodels 0.15.0 prend y_t au lieu de y_{t−1} sans différence retardée (statsmodels#10807) :
+        # trace recalculée par les corrélations canoniques entre Δy_t et y_{t−1}, centrés
+        q0, q1 = (np.linalg.qr(m - m.mean(axis=0))[0] for m in (np.diff(df.values, axis=0), df.values[:-1]))
+        r = np.linalg.svd(q0.T @ q1, compute_uv=False)
+        trace = -len(q0) * np.log1p(-r**2)[::-1].cumsum()[::-1]
     rank = 0
     for i in range(df.shape[1]):
-        if j.lr1[i] > j.cvt[i, 1]:
+        if trace[i] > j.cvt[i, 1]:
             rank = i + 1
         else:
             break
-    return {"lags_var": p, "trace": list(j.lr1), "cv95": list(j.cvt[:, 1]), "rank95": rank}
+    return {"lags_var": p, "trace": list(trace), "cv95": list(j.cvt[:, 1]), "rank95": rank}
 
 
 def granger(df: pd.DataFrame, y: str, x: str, maxlags: int) -> dict:
