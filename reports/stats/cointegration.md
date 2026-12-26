@@ -37,8 +37,10 @@ Engle-Granger 10y–TTF en journalier : p passe de 0,107 à 0,096 au recalcul, d
 | système | lags VAR (AIC) | trace r=0 | cv95 r=0 | trace r≤1 | cv95 r≤1 | rang (95 %) |
 |---|---|---|---|---|---|---|
 | Brent | 2 | 24.60 | 15.49 | 3.16 | 3.84 | 1 |
-| TTF (n=475 < 500 : indicatif) | 1 | 14.26 | 15.49 | 1.42 | 3.84 | 0 |
+| TTF (n=475 < 500 : indicatif) | 1 | 12.21 | 15.49 | 1.18 | 3.84 | 0 |
 | Brent + TTF (n=475 < 500 : indicatif) | 2 | 35.32 | 29.80 | 11.33 | 15.49 | 1 |
+
+Ligne TTF corrigée le 2026-12-26, sur les mêmes données : traces 12,21 et 1,18 au lieu de 14,26 et 1,42. À l'ordre 1, statsmodels 0.15.0 prend le niveau courant au lieu du niveau retardé ([correctif amont](https://github.com/statsmodels/statsmodels/pull/10807)). Le rang reste 0. C'est la seule ligne d'ordre 1 ; les autres ne changent pas. Résultat in-sample, indicatif (475 semaines).
 
 ## Point mort DE 5y — jour
 
