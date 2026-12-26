@@ -50,9 +50,9 @@ class Ctrl:
 
 
 FRED = [
-    Ctrl("us_be5y", "T5YIE", "%", True, "point mort US 5y (Treasury vers 15:30 New York, TIPS supposés aussi)"),
-    Ctrl("us_be10y", "T10YIE", "%", True, "point mort US 10y (Treasury vers 15:30 New York, TIPS supposés aussi)"),
-    Ctrl("eurusd_ny", "DEXUSEU", "USD par EUR", True, "EURUSD, midi New York (18:00 à Paris)"),
+    Ctrl("us_be5y", "T5YIE", "%", True, "point mort US 5y (Treasury/TIPS, vers 15:30 New York)"),
+    Ctrl("us_be10y", "T10YIE", "%", True, "point mort US 10y (Treasury/TIPS, vers 15:30 New York)"),
+    Ctrl("eurusd_ny", "DEXUSEU", "USD par EUR", True, "EURUSD, midi New York"),
     Ctrl("vix", "VIXCLS", "points", True, "VIX, séance jusqu'à 16:15 New York (VSTOXX : pas de source gratuite claire)"),
     Ctrl("wti", "DCOILWTICO", "USD/bbl", True, "WTI Cushing spot (EIA), heure non trouvée"),
 ]

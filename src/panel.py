@@ -303,8 +303,8 @@ def write_report(panel: pd.DataFrame) -> Path:
         "TARGET sert au jour TARGET suivant. `lp_wti` NaN le 2020-04-20 (prix négatif). `r_*` = rendements log "
         "(non winsorisés : la winsorisation du TTF se fait dans l'analyse, car des quantiles plein échantillon "
         "seraient du look-ahead dans le panel).",
-        "- Publications : `rel_<ind>` = 1 le 1er jour TARGET ≥ `release_date` (Eurostat 11 h : avant midi, "
-        "mais l'heure exacte du prix Bundesbank est inconnue ; CPI américain 14 h 30 et décision BCE : après le prix "
+        "- Publications : `rel_<ind>` = 1 le 1er jour TARGET ≥ `release_date` (IPCH d'Eurostat, 11 h à Luxembourg : avant midi, "
+        "mais l'heure exacte du prix Bundesbank est inconnue ; CPI américain, 8 h 30 à New York, et décision BCE : après le prix "
         "du jour t) ; `surp_z_<ind>` = `surprise_z` ce jour-là, 0 sinon (et 0 si `surprise_z` "
         "est NaN en début d'historique).",
         "- Heures de relevé (`docs/assumptions.md`) : les points morts US (FRED) sont relevés après la Bundesbank, les futures "

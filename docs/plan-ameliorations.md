@@ -107,7 +107,7 @@ Deux formes comparées :
 - **Pourquoi** : le calcul du ratio d'indexation n'est vérifié aujourd'hui contre aucune source officielle ; iice l'est (golden tests).
 
 ### A11 — Heure du relevé Bundesbank (S, sonde)
-- **Fait** : relevé « vers midi », avant le CPI américain (14 h 30) et, sauf surprise sur l'heure exacte, après Eurostat (11 h) ; sources dans `docs/assumptions.md`, « Panel et look-ahead ».
+- **Fait** : relevé « vers midi », avant le CPI américain (8 h 30 à New York) et, sauf surprise sur l'heure exacte, après l'IPCH d'Eurostat (11 h à Luxembourg) ; sources dans `docs/assumptions.md`, « Panel et look-ahead ».
 - **Reste ouvert** : l'heure exacte. Tester, par indicateur, si la réaction se lit en t ou en t+1.
 - **Pourquoi** : la corrélation mesurée dans les statistiques v2 passe de 0,50 en journalier à 0,69 sur deux jours. Un décalage des heures de relevé est une hypothèse. La différence de corrélation ne suffit pas à l’établir.
 
