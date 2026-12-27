@@ -20,6 +20,8 @@ Point mort en %, log-prix ; lags choisis par AIC sur un VAR en niveaux (max 10 e
 | TTF | 7 | 10.36 | 15.49 | 1.38 | 3.84 | 0 |
 | Brent + TTF | 5 | 32.01 | 29.80 | 11.41 | 15.49 | 1 |
 
+Brent : la dernière cotation utilisée est celle du 2026-11-24, reportée jusqu'au 27/11 (3 jours TARGET au plus). Avec les cotations des 25, 26 et 27/11, présentes dans un relevé plus récent, la trace Brent vaut 23,76 au lieu de 24,23, même rang. Reconstruction : le fichier d'origine n'a pas été retrouvé. Voir `docs/assumptions.md`.
+
 Engle-Granger 10y–TTF en journalier : p passe de 0,107 à 0,096 au recalcul, donc sous 10 %. La cointégration 10y–TTF n'est pas établie au seuil de 5 % : hebdo p 0,145, rang de Johansen 0 aux deux fréquences. Sur le 5y–TTF, exploratoire, Engle-Granger passe sous 5 % (p 0,023 / 0,018, hebdo indicatif) mais le rang de Johansen est 0 : les deux tests se contredisent.
 
 ## Point mort DE 10y — hebdo
