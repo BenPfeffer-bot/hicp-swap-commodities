@@ -47,7 +47,9 @@ def load_fixings(path: Path = FIXINGS, strict: bool = False) -> pd.Series:
     """Fixings HICPxT publiés en premier (final, révision 0), indexés par 1er du mois, exprimés en base 2025=100.
 
     Base 2015=100 jusqu'à 2025-12, base 2025=100 ensuite ; la partie 2015 est remise en base 2025 par un
-    facteur constant (100 / moyenne 2025), qui ne change ni les variations mensuelles ni les ratios.
+    facteur constant (100 / moyenne 2025), sans effet sur les variations ni les ratios à l'intérieur d'une base. Au
+    raccord, il les change : décembre 2025 vaut 100,5964 au lieu des 100,61 publiés, soit environ 1,34 bp en
+    variation mensuelle simple sur janvier 2026.
     `strict` : seulement les mois dont la date de publication (`published_on`) est connue.
     """
     if not path.stat().st_size:

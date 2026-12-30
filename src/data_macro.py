@@ -208,7 +208,7 @@ def load_raw(key: str) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 # Calendrier TARGET et règles de publication
 # ---------------------------------------------------------------------------
-def target_holidays(y0: int = 1990, y1: int = 2030) -> list[pd.Timestamp]:
+def target_holidays(y0: int = 1990, y1: int = 2099) -> list[pd.Timestamp]:
     hol = []
     for y in range(y0, y1 + 1):
         e = pd.Timestamp(easter(y))

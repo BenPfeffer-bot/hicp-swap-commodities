@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 from conftest import need
 
+from src import data_macro as M
 from src import panel as P
 
 
@@ -34,6 +35,19 @@ def test_index_is_target_business_days(full):
     assert idx.equals(P.target_days(idx.min(), idx.max()))
     for d in ["2024-03-29", "2024-04-01", "2024-05-01", "2023-12-25", "2023-12-26", "2025-01-01"]:
         assert pd.Timestamp(d) not in idx
+
+
+def test_one_target_calendar_matches_the_published_closing_days():
+    published = pd.read_csv(M.ROOT / "vendor" / "iice" / "TARGET2.csv", comment="#", parse_dates=["date"])["date"]
+    assert P.target_holidays is M.target_holidays
+    assert {d for d in M.target_holidays() if 2023 <= d.year <= 2040} == set(published)
+
+
+@pytest.mark.parametrize("closed", ["2031-04-11", "2036-01-01", "2099-12-25"])
+def test_closed_days_stay_closed_after_the_old_lists(closed):
+    d = pd.Timestamp(closed)
+    assert not M.BDAY.is_on_offset(d)
+    assert d not in P.target_days(d - pd.Timedelta(days=5), d + pd.Timedelta(days=5))
 
 
 def test_saved_matches_build(full, saved):

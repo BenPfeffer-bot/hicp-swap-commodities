@@ -78,3 +78,11 @@ source_path = "data/calendars/publication/HICPXT_EA.csv"
 path = "iice/HICPXT_EA_calendar.csv"
 sha256 = "88e9cf3ad28078afbe4beef3b065e1e000243304830cdcfe8354d95805bfeb69"
 copied_on = "2026-12-23"
+
+[iice_target2]
+repo = "BenPfeffer-bot/inflation-index-conventions-engine"
+commit = "67cfa1e01af15b3f3a85f5b73e05abdc7646792d"
+source_path = "data/calendars/business/TARGET2.csv"
+path = "iice/TARGET2.csv"
+sha256 = "da8479a569c17a4847fe531a77d79221280a9e4f9373b1dbdca14636cc15c716"
+copied_on = "2026-12-30"

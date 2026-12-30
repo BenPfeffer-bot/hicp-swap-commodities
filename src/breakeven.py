@@ -29,7 +29,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from src.panel import target_holidays
+from src.data_macro import target_holidays
 from src.schema import BREAKEVEN, check_frame
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -373,21 +373,22 @@ RAW_FILES = {
     "ecb_sv": NOMINAL_DIR / "ecb_yc_aaa_svensson.parquet",  # date, B0..B3, T1, T2
 }
 
-# Fiche des Bund€i (Finanzagentur) : coupon réel annuel, échéance 15 avril, base HICPxT.
+# Fiche des Bund€i (Finanzagentur) : coupon réel annuel, jouissance, premier coupon, échéance 15 avril, base HICPxT.
 # Les coupons sont vérifiés à chaque build : rendement ISMA recalculé depuis le prix clean
 # BBSSY (KCP) vs rendement publié (REN).
 BONDS = {
-    "DE0001030542": {"coupon": 0.10, "maturity": "2023-04-15"},
-    "DE0001030567": {"coupon": 0.10, "maturity": "2026-04-15"},
-    "DE0001030559": {"coupon": 0.50, "maturity": "2030-04-15"},
-    "DE0001030583": {"coupon": 0.10, "maturity": "2033-04-15"},
-    "DE0001030575": {"coupon": 0.10, "maturity": "2046-04-15"},
+    "DE0001030542": {"coupon": 0.10, "dated": "2012-03-23", "first_coupon": "2013-04-15", "maturity": "2023-04-15"},
+    "DE0001030567": {"coupon": 0.10, "dated": "2015-03-12", "first_coupon": "2016-04-15", "maturity": "2026-04-15"},
+    "DE0001030559": {"coupon": 0.50, "dated": "2014-04-10", "first_coupon": "2015-04-15", "maturity": "2030-04-15"},
+    "DE0001030583": {"coupon": 0.10, "dated": "2021-02-11", "first_coupon": "2022-04-15", "maturity": "2033-04-15"},
+    "DE0001030575": {"coupon": 0.10, "dated": "2015-04-15", "first_coupon": "2016-04-15", "maturity": "2046-04-15"},
 }
 L1_TENORS = {10: "2015-01-02", 5: "2018-04-16"}  # tenor -> début de la cible
 OUT_START = "2012-03-22"                           # 1re cotation BBSSY
 SV_COLS = ["B0", "B1", "B2", "B3", "T1", "T2"]
 ECB_MAX_INCOMPLETE_DAYS = 5
 T2_SWITCH = pd.Timestamp("2014-10-06")             # Bunds : règlement T+3 avant, T+2 après (CSDR)
+T1_SWITCH = pd.Timestamp("2027-10-11")             # T+1 à partir de cette négociation (source : docs/assumptions.md)
 MIN_SETTLED_DAYS = 180
 
 
@@ -482,39 +483,50 @@ def bbk_zero(p: np.ndarray, m: np.ndarray) -> np.ndarray:
     return 100 * np.log1p(svensson(p, m) / 100)
 
 
-# jusqu'à l'échéance la plus lointaine, plus une année de marge de règlement
-_TARGET_DAY = pd.offsets.CustomBusinessDay(
-    holidays=target_holidays(y1=max(int(b["maturity"][:4]) for b in BONDS.values()) + 1))
+_TARGET_DAY = pd.offsets.CustomBusinessDay(holidays=target_holidays())
 
 
 def _settle(d: pd.Timestamp) -> pd.Timestamp:
-    """Règlement T+2 (T+3 avant 2014-10-06) en jours ouvrés TARGET, le calendrier de src/panel.py."""
-    return d + (3 if d.date() < T2_SWITCH.date() else 2) * _TARGET_DAY
+    """Règlement T+2 (T+3 avant 2014-10-06, T+1 à partir du 2027-10-11) en jours ouvrés TARGET."""
+    return d + (3 if d.date() < T2_SWITCH.date() else 2 if d.date() < T1_SWITCH.date() else 1) * _TARGET_DAY
 
 
-def _schedule(settle: pd.Timestamp, maturity: pd.Timestamp) -> tuple[list[pd.Timestamp], pd.Timestamp]:
-    """Dates de coupon annuelles (jour et mois de l'échéance) strictement après le règlement, et coupon précédent."""
-    dates = [maturity]
-    while dates[0] - pd.DateOffset(years=1) > settle:
-        dates.insert(0, dates[0] - pd.DateOffset(years=1))
-    return dates, dates[0] - pd.DateOffset(years=1)
+def _periods(a: pd.Timestamp, b: pd.Timestamp, mat: pd.Timestamp) -> float:
+    """Périodes de coupon de a à b, act/act ICMA : chaque jour compte pour 1/365 ou 1/366 selon sa période théorique."""
+    def position(d):
+        prev = mat.replace(year=d.year - ((d.month, d.day) < (mat.month, mat.day)))
+        return prev.year, (d - prev).days / (prev.replace(year=prev.year + 1) - prev).days
+    (ya, fa), (yb, fb) = position(a), position(b)
+    return yb - ya + (fb - fa)
+
+
+def _terms(isin: str) -> tuple[float, pd.Timestamp, pd.Timestamp, pd.Timestamp]:
+    """(coupon, jouissance, premier coupon, échéance) d'un titre de BONDS."""
+    b = BONDS[isin]
+    return b["coupon"], pd.Timestamp(b["dated"]), pd.Timestamp(b["first_coupon"]), pd.Timestamp(b["maturity"])
+
+
+def _schedule(c: float, dated: pd.Timestamp, first: pd.Timestamp, mat: pd.Timestamp,
+              settle: pd.Timestamp) -> tuple[list[pd.Timestamp], np.ndarray]:
+    """Dates et montants des coupons annuels strictement après le règlement ; le premier, long ou court, court depuis la jouissance."""
+    if not dated <= settle < mat:
+        raise ValueError(f"règlement {settle.date()} hors de la vie du titre, [{dated.date()}, {mat.date()}[")
+    dates = [d for y in range(first.year, mat.year + 1) if (d := mat.replace(year=y)) > settle]
+    return dates, np.array([c * _periods(dated, d, mat) if d == first else c for d in dates])
 
 
 def _bond_cf(isin: str, settle: pd.Timestamp):
-    """(temps en années act/365.25, flux réels, coupon couru, fraction ISMA jusqu'au 1er coupon)."""
-    return cashflows(BONDS[isin]["coupon"], pd.Timestamp(BONDS[isin]["maturity"]), settle)
+    """(temps en années act/365.25, flux réels, coupon couru, périodes jusqu'au prochain coupon)."""
+    return cashflows(*_terms(isin), settle)
 
 
-def cashflows(c: float, mat: pd.Timestamp, settle: pd.Timestamp):
-    """Titre à coupon annuel c (%) échéant à mat : mêmes sorties que _bond_cf."""
-    dates, prev = _schedule(settle, mat)
-    cf = np.full(len(dates), c)
+def cashflows(c: float, dated: pd.Timestamp, first: pd.Timestamp, mat: pd.Timestamp, settle: pd.Timestamp):
+    """Titre à coupon annuel c (%), jouissance dated, premier coupon first, échéance mat : mêmes sorties que _bond_cf."""
+    dates, cf = _schedule(c, dated, first, mat, settle)
     cf[-1] += 100.0
     t = np.array([(d - settle).days / 365.25 for d in dates])
-    period = (dates[0] - prev).days
-    accrued = c * (settle - prev).days / period
-    frac = (dates[0] - settle).days / period
-    return t, cf, accrued, frac
+    start = dated if settle < first else mat.replace(year=dates[0].year - 1)
+    return t, cf, c * _periods(start, settle, mat), _periods(settle, dates[0], mat)
 
 
 def isma_yield(isin: str, settle: pd.Timestamp, clean: float) -> float:
@@ -1096,7 +1108,7 @@ def real_bond_inputs(isin: str, d: pd.Timestamp, clean: float, lns: pd.Series) -
     """
     s = _settle(d)
     mat = pd.Timestamp(BONDS[isin]["maturity"])
-    dates, _ = _schedule(s, mat)
+    dates, _ = _schedule(*_terms(isin), s)
     t, cf, ai, _ = _bond_cf(isin, s)
     ls = _lns_ref(s, lns)
     cf_sa = cf * np.exp(np.array([_lns_ref(x, lns) for x in dates]) - ls)

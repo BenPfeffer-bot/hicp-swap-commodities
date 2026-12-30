@@ -229,7 +229,7 @@ def test_a_value_is_labelled_if_and_only_if_an_undated_fixing_moves_it(tmp_path)
 def test_strict_curve_never_moves_with_a_fixing_published_later(tmp_path, monkeypatch):
     dates = pd.to_datetime(["2017-03-15", "2025-11-12", "2026-01-14"])  # le dernier précède le final de décembre 2025
     rows = [(d, i, item, 100.0 if item == "KCP" else B.isma_yield(i, B._settle(d), 100.0))
-            for d in dates for i, t in B.BONDS.items() if pd.Timestamp(t["maturity"]) > d + pd.DateOffset(years=1)
+            for d in dates for i, t in B.BONDS.items() if pd.Timestamp(t["dated"]) <= d < pd.Timestamp(t["maturity"]) - pd.DateOffset(years=1)
             for item in ("KCP", "REN")]
     sv = pd.DataFrame([[2.0, -1.0, 0.0, 0.0, 1.5, 5.0]] * len(dates), columns=B.SV_COLS).assign(date=dates)
     raw = {"linkers": pd.DataFrame(rows, columns=["date", "isin", "item", "value"]), "bbk_sv": sv, "ecb_sv": sv}

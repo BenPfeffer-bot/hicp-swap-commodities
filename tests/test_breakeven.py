@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+from calendar import isleap
+from datetime import date, timedelta
+from fractions import Fraction
 
 import numpy as np
 import pandas as pd
@@ -87,10 +90,89 @@ def test_settlement_uses_target_calendar(trade, settle):
     assert B._settle(pd.Timestamp(trade)) == pd.Timestamp(settle)
 
 
+@pytest.mark.parametrize("trade, settle", [("2027-10-07", "2027-10-11"), ("2027-10-08", "2027-10-12"),  # derniers T+2
+                                           ("2027-10-11", "2027-10-12"), ("2027-10-12", "2027-10-13"),  # premiers T+1
+                                           ("2027-12-23", "2027-12-24"), ("2027-12-24", "2027-12-27")])
+def test_settlement_is_one_target_day_from_october_2027(trade, settle):
+    assert B._settle(pd.Timestamp(trade)) == pd.Timestamp(settle)
+
+
 def test_settlement_calendar_covers_the_longest_bond():
-    assert B._settle(pd.Timestamp("2035-12-28")) == pd.Timestamp("2036-01-02")
+    assert B._settle(pd.Timestamp("2035-12-31")) == pd.Timestamp("2036-01-02")
     last = max(pd.Timestamp(b["maturity"]) for b in B.BONDS.values())
-    assert B._settle(pd.Timestamp(last.year, 12, 28)) == pd.Timestamp(last.year + 1, 1, 2)
+    assert B._settle(pd.Timestamp(last.year, 12, 31)) == pd.Timestamp(last.year + 1, 1, 2)
+
+
+# Coupon, jouissance, premier coupon, échéance, premier coupon pour 100 : fiches de la Finanzagentur, act/act ICMA.
+LONG_FIRST = {
+    "DE0001030542": (Fraction(1, 10), date(2012, 3, 23), date(2013, 4, 15), date(2023, 4, 15), Fraction(1, 10) * (1 + Fraction(23, 366))),
+    "DE0001030559": (Fraction(1, 2), date(2014, 4, 10), date(2015, 4, 15), date(2030, 4, 15), Fraction(1, 2) * (1 + Fraction(5, 365))),
+    "DE0001030567": (Fraction(1, 10), date(2015, 3, 12), date(2016, 4, 15), date(2026, 4, 15), Fraction(1, 10) * (1 + Fraction(34, 365))),
+    "DE0001030583": (Fraction(1, 10), date(2021, 2, 11), date(2022, 4, 15), date(2033, 4, 15), Fraction(1, 10) * (1 + Fraction(63, 365))),
+}
+
+
+def periods(a: date, b: date) -> Fraction:
+    """Périodes de coupon de a à b, comptées jour par jour : chaque jour vaut 1/365 ou 1/366 de son année au 15 avril."""
+    days = (a + timedelta(k) for k in range((b - a).days))
+    return sum((Fraction(1, 366 if isleap(d.year + ((d.month, d.day) >= (4, 15))) else 365) for d in days), Fraction(0))
+
+
+def by_hand(isin: str, s: date) -> tuple[list[date], list[Fraction], Fraction, Fraction]:
+    """(dates, montants, couru, périodes jusqu'au premier flux), sans `breakeven`."""
+    c, dated, first, maturity, long = LONG_FIRST[isin]
+    dates = [date(y, 4, 15) for y in range(first.year, maturity.year + 1) if date(y, 4, 15) > s]
+    amounts = [(long if d == first else c) + (100 if d == maturity else 0) for d in dates]
+    start = dated if s < first else date(dates[0].year - 1, 4, 15)
+    return dates, amounts, c * periods(start, s), periods(s, dates[0])
+
+
+FIRST_PERIOD = [(isin, s) for isin, (_, dated, first, _, _) in LONG_FIRST.items()
+                for s in (dated, date(first.year - 1, 4, 14), date(first.year - 1, 4, 15), first - timedelta(1), first)]
+
+
+@pytest.mark.parametrize("isin, s", FIRST_PERIOD)
+def test_long_first_coupon_accrues_from_the_dated_date(isin, s):
+    t, cf, accrued, frac = B._bond_cf(isin, pd.Timestamp(s))
+    dates, amounts, ai, k = by_hand(isin, s)
+    assert t.tolist() == [(d - s).days / 365.25 for d in dates]
+    assert cf.tolist() == pytest.approx([float(a) for a in amounts], abs=1e-12)
+    assert (accrued, frac) == pytest.approx((float(ai), float(k)), abs=1e-12)
+
+
+@pytest.mark.parametrize("isin, s", FIRST_PERIOD)
+def test_yield_is_recovered_from_a_price_built_by_hand(isin, s):
+    _, amounts, ai, k = by_hand(isin, s)
+    clean = sum(float(a) / 1.01 ** (float(k) + n) for n, a in enumerate(amounts)) - float(ai)
+    assert B.isma_yield(isin, pd.Timestamp(s), clean) == pytest.approx(1.0, abs=1e-9)
+
+
+def test_first_exponent_exceeds_one_before_the_anniversary():
+    assert B._bond_cf("DE0001030567", pd.Timestamp("2015-03-12"))[3] == pytest.approx(399 / 365, abs=1e-12)
+
+
+def test_short_first_coupon():
+    # Jouissance 10/10/2014, premier coupon 15/04/2015 : 187 jours sur 365. Règlement 01/12/2014 : 52 courus, 135 restants.
+    t, cf, accrued, frac = B.cashflows(0.5, pd.Timestamp("2014-10-10"), pd.Timestamp("2015-04-15"),
+                                       pd.Timestamp("2030-04-15"), pd.Timestamp("2014-12-01"))
+    assert len(t) == 16
+    assert (cf[0], cf[1], accrued, frac) == pytest.approx((0.5 * 187 / 365, 0.5, 0.5 * 52 / 365, 135 / 365), abs=1e-12)
+
+
+@pytest.mark.parametrize("s", ["2021-02-10", "2033-04-15"])
+def test_settlement_outside_the_life_of_the_bond_is_an_error(s):
+    with pytest.raises(ValueError, match=s):
+        B._bond_cf("DE0001030583", pd.Timestamp(s))
+
+
+def test_real_curve_inputs_use_the_first_coupon():
+    isin, trade = "DE0001030583", pd.Timestamp("2021-04-12")  # règlement 14/04/2021, veille de l'anniversaire
+    s = date(2021, 4, 14)
+    dates, amounts, ai, _ = by_hand(isin, s)
+    dirty = sum(float(a) * np.exp(-0.01 * (d - s).days / 365.25) for d, a in zip(dates, amounts))
+    r = B.real_bond_inputs(isin, trade, dirty - float(ai), pd.Series(0.0, index=range(1, 13)))
+    assert r["cf"].tolist() == pytest.approx([float(a) for a in amounts], abs=1e-12)
+    assert (r["dirty"], r["y"]) == pytest.approx((dirty, 1.0), abs=1e-9)
 
 
 def test_target_settlement_in_next_month_never_reads_an_unpublished_fixing():
@@ -240,6 +322,8 @@ def _diagnose_ns_report(tmp_path, monkeypatch, start, missing):
     quotes = []
     for k, d in enumerate(dates):
         for isin in B.BONDS.keys() - {"DE0001030542"}:
+            if d < pd.Timestamp(B.BONDS[isin]["dated"]):
+                continue
             clean = 100.0 + k % 3
             quotes.append((d, isin, "KCP", clean))
             if not (missing and isin == "DE0001030583"):
@@ -266,7 +350,7 @@ def test_diagnose_ns_does_not_infer_timing_from_incomplete_correlations(tmp_path
         assert "| réel 2033 | absent" in report
     else:
         table = report.split("## Synchronisation")[1].split("## Variantes")[0]
-        assert table.count("| nan | nan | nan |") == 5
+        assert table.count("| nan | nan | nan |") == 3
     assert "corrélation nulle aux décalages ±1" not in report
     assert "**décalage d'horaire**" not in report
     assert "Certaines corrélations décalées sont indisponibles" in report

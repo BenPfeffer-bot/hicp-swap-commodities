@@ -147,7 +147,7 @@ def carry(isin: str, trade: pd.Timestamp, clean: float, rate: float, fix: pd.Ser
     s = B._settle(trade)
     h = B._TARGET_DAY.rollforward(s + pd.DateOffset(months=1))
     accrued_s, accrued_h = B._bond_cf(isin, s)[2], B._bond_cf(isin, h)[2]
-    dates, _ = B._schedule(s, pd.Timestamp(B.BONDS[isin]["maturity"]))
+    dates, amounts = B._schedule(*B._terms(isin), s)
 
     def ratio(d: pd.Timestamp) -> float:  # coefficient d'indexation, dans la base en vigueur à d
         if old is None:
@@ -161,7 +161,7 @@ def carry(isin: str, trade: pd.Timestamp, clean: float, rate: float, fix: pd.Ser
     def grow(d: pd.Timestamp) -> float:  # financement de d à l'horizon
         return 1 + rate / 100 * (h - d).days / 360
 
-    coupons = sum(B.BONDS[isin]["coupon"] * index(d) * grow(d) for d in dates if d <= h)
+    coupons = sum(c * index(d) * grow(d) for d, c in zip(dates, amounts) if d <= h)
     owed = (clean + accrued_s) * grow(s) - coupons
     forward = owed / index(h) - accrued_h
     # Après les lectures : un fixing absent reste une KeyError. s lit dès s − 3 mois, h jusqu'à h − 2 mois.
