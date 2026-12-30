@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import tomllib
 from functools import cache
 from pathlib import Path
 
@@ -33,6 +34,7 @@ MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "ao�
           "décembre")
 PRICES = "Bundesbank BBSSY, BBSIS"
 FIXINGS = "Eurostat HICPxT (HICPXT_EA.csv)"
+OLD_BASE, NEW_BASE = "2015=100", "2025=100"
 UNCHECKED = "prix non contrôlé : rendement publié absent"
 
 
@@ -106,17 +108,55 @@ def why_missing(month: pd.Timestamp, cal: pd.DataFrame, asof: pd.Timestamp) -> s
     return f"fixing {month:%Y-%m} paru le {at.iloc[0].date()} mais absent de la copie locale"
 
 
-def carry(isin: str, trade: pd.Timestamp, clean: float, rate: float, fix: pd.Series) -> tuple[float, float, pd.Timestamp]:
+@cache
+def base_indices(isin: str) -> dict[str, float]:
+    """Indice de base publié du titre, par base."""
+    t = tomllib.loads((Z.VENDOR / "iice" / "instruments" / f"{isin}.toml").read_text())
+    return {b["base"]: float(b["value"]) for b in t["base_reference_index"]}
+
+
+@cache
+def rebased_on() -> pd.Timestamp:
+    """Première date indexée en base 2025 chez l'émetteur."""
+    t = tomllib.loads((Z.VENDOR / "iice" / "conventions" / "DBR_EI.toml").read_text())
+    return next(pd.Timestamp(s["effective_from"]) for s in t["rebasing_rule"]["switches"] if s["to_base"] == NEW_BASE)
+
+
+def issuer_fixings(origin: pd.DataFrame, asof: pd.Timestamp, path: Path = Z.FIXINGS) -> tuple[pd.Series, pd.Series]:
+    """(base 2025, base 2015) : fixings parus à `asof` (`origin` de `published_fixings`), sans raccord, valeurs vides ôtées.
+
+    Décembre 2025 est dans les deux : les dates de mars 2026 le lisent en base 2025. S'il y porte une date de parution, elle
+    compte ; sans date, il ne sert qu'avec janvier 2026, donc pas avant la parution de ce premier mois en base 2025."""
+    new, old = (origin.loc[origin["base"] == b, "value"].astype(float) for b in (NEW_BASE, OLD_BASE))
+    december = Z.REBASE_MONTH - pd.DateOffset(months=1)
+    if december in origin.index:
+        f = pd.read_csv(path, dtype=str)
+        f = f[(f["vintage"] == "final") & (f["revision"] == "0") & (f["base"] == NEW_BASE) & (f["ref_month"] == f"{december:%Y-%m}")]
+        f = f[f["published_on"].isna() | (pd.to_datetime(f["published_on"], utc=True) <= asof)]
+        new = pd.concat([pd.Series(f["value"].astype(float).to_numpy(), index=[december] * len(f)), new])
+    return new.dropna(), old.dropna()
+
+
+def carry(isin: str, trade: pd.Timestamp, clean: float, rate: float, fix: pd.Series,
+          old: pd.Series | None = None) -> tuple[float, float, pd.Timestamp]:
     """(portage en bp de rendement réel, portage en prix, horizon) à un mois, financé à `rate` (%, act/360).
 
+    `fix`, `old` : fixings en base 2025 et en base 2015 (`issuer_fixings`), la seconde pour les dates d'avant le 02/03/2026.
+    Sans `old`, `fix` doit être dans une seule base sur les mois lus : ValueError s'ils vont de 2025 à 2026.
     Prix pour 100 de nominal, indexation ramenée à 1 au règlement. KeyError(mois) si un fixing manque."""
     s = B._settle(trade)
     h = B._TARGET_DAY.rollforward(s + pd.DateOffset(months=1))
     accrued_s, accrued_h = B._bond_cf(isin, s)[2], B._bond_cf(isin, h)[2]
     dates, _ = B._schedule(s, pd.Timestamp(B.BONDS[isin]["maturity"]))
 
+    def ratio(d: pd.Timestamp) -> float:  # coefficient d'indexation, dans la base en vigueur à d
+        if old is None:
+            return B._ref_index(d, fix)
+        base, level = (OLD_BASE, old) if d < rebased_on() else (NEW_BASE, fix)
+        return B._ref_index(d, level) / base_indices(isin)[base]
+
     def index(d: pd.Timestamp) -> float:
-        return B._ref_index(d, fix) / B._ref_index(s, fix)
+        return ratio(d) / ratio(s)
 
     def grow(d: pd.Timestamp) -> float:  # financement de d à l'horizon
         return 1 + rate / 100 * (h - d).days / 360
@@ -124,6 +164,9 @@ def carry(isin: str, trade: pd.Timestamp, clean: float, rate: float, fix: pd.Ser
     coupons = sum(B.BONDS[isin]["coupon"] * index(d) * grow(d) for d in dates if d <= h)
     owed = (clean + accrued_s) * grow(s) - coupons
     forward = owed / index(h) - accrued_h
+    # Après les lectures : un fixing absent reste une KeyError. s lit dès s − 3 mois, h jusqu'à h − 2 mois.
+    if old is None and s - pd.DateOffset(months=3) < Z.REBASE_MONTH <= h - pd.DateOffset(months=2):
+        raise ValueError("fixings de 2025 et 2026 dans une seule série : passer les deux bases de issuer_fixings")
     bp = 100 * (B.isma_yield(isin, h, forward) - B.isma_yield(isin, s, clean))
     return bp, (clean + accrued_h) * index(h) - owed, h
 
@@ -215,17 +258,20 @@ def sheet(asof: pd.Timestamp, raw: dict[str, pd.DataFrame], fixings: Path = Z.FI
     # 2. portage
     clean = raw["linkers"][raw["linkers"]["item"] == "KCP"].set_index(["date", "isin"])["value"]
     rate = raw["estr"].sort_values("date").tail(1)
+    issued = issuer_fixings(origin, asof, fixings)
     for r in bonds.itertuples(index=False):
         bp, detail = np.nan, "vide : aucun taux €STR"
         if len(rate):
             r_pct, r_day = rate["value"].iloc[0], rate["date"].iloc[0]
             stale = late(r_day, asof, "estr")
             try:
-                bp, price, h = carry(r.isin, r.date, clean[r.date, r.isin], r_pct, fix)
+                bp, price, h = carry(r.isin, r.date, clean[r.date, r.isin], r_pct, *issued)
                 detail = note(f"en prix {price:+.3f}, horizon {h.date()}, €STR {r_pct:.3f} % du {r_day.date()}",
                               stale and f"€STR {stale}")
             except KeyError as ex:
-                detail = f"vide : {why_missing(ex.args[0], cal, asof)}"
+                m = ex.args[0]
+                detail = "vide : " + (f"fixing {m:%Y-%m} indisponible dans la base de l'émetteur" if m in origin.index
+                                      else why_missing(m, cal, asof))
         add("portage 1 mois", label[r.isin], bp, "bp de rendement réel", r.date,
             f"{PRICES} ; {FIXINGS} ; €STR BCE (approxime le repo)", note(late(r.date, asof, "linkers"), unchecked(bp, pd.isna(r.ren)), detail))
 
