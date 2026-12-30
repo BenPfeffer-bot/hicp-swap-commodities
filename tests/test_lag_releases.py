@@ -9,7 +9,7 @@ from src import zc_curve as Z
 
 def _raw(*days):
     dates = pd.to_datetime(list(days))
-    quotes = [(d, isin, "KCP", 100.0) for d in dates for isin in B.BONDS]
+    quotes = [(d, isin, "KCP", 100.0) for d in dates for isin, b in B.BONDS.items() if pd.Timestamp(b["dated"]) <= d]
     nominal = pd.DataFrame({"date": dates, "B0": 2.0, "B1": 0.0, "B2": 0.0, "B3": 0.0, "T1": 1.0, "T2": 2.0})
     return {"linkers": pd.DataFrame(quotes, columns=["date", "isin", "item", "value"]),
             "bbk_sv": nominal, "ecb_sv": nominal,

@@ -10,7 +10,7 @@ from src import zc_curve as Z
 @pytest.fixture
 def reference(tmp_path, monkeypatch):
     dates = pd.to_datetime(["2017-02-15", "2019-01-15", "2019-02-15", "2019-03-15", "2019-04-15"])
-    quotes = [(d, isin, "KCP", 100.0) for d in dates for isin in B.BONDS]
+    quotes = [(d, isin, "KCP", 100.0) for d in dates for isin, b in B.BONDS.items() if pd.Timestamp(b["dated"]) <= d]
     nominal = pd.DataFrame({"date": dates, "B0": [4.0, 2.0, 2.5, 2.3, 2.1], "B1": 0.0, "B2": 0.0,
                             "B3": 0.0, "T1": 1.0, "T2": 2.0})
     raw = {"linkers": pd.DataFrame(quotes, columns=["date", "isin", "item", "value"]),
@@ -37,7 +37,7 @@ def test_diagnose_preserves_default_breakevens_and_appends_strict_pillars(refere
     ], abs=1e-12)
     assert B.cmd_diagnose() == 0
     original, _, section = B.DIAGNOSE_MD.read_bytes().partition(b"\n## HICPxT")
-    assert hashlib.sha256(original).hexdigest() == "2bc5c671e8e3a65e30b99555c4bde9fab97a07ad140c313c21b4f8d2a1569b7b"
+    assert hashlib.sha256(original).hexdigest() == "6192175b3b0d4a129953afb7f2976fa9247e5c67667353073e510f3246f29e60"
     pd.testing.assert_frame_equal(pd.read_parquet(B.PROCESSED), reference, check_exact=True)
     text = section.decode()
     assert "premières publications d’iice" in text
@@ -117,7 +117,7 @@ def test_diagnose_keeps_original_report_when_a_raw_file_is_missing(reference, mo
     monkeypatch.setattr(B, "RAW_FILES", {"hicpxt": B.ROOT / "data/raw/linkers/hicpxt_ea.parquet"})
     assert B.cmd_diagnose() == 0
     original, _, section = B.DIAGNOSE_MD.read_bytes().partition(b"\n## HICPxT")
-    assert hashlib.sha256(original).hexdigest() == "2bc5c671e8e3a65e30b99555c4bde9fab97a07ad140c313c21b4f8d2a1569b7b"
+    assert hashlib.sha256(original).hexdigest() == "6192175b3b0d4a129953afb7f2976fa9247e5c67667353073e510f3246f29e60"
     assert b"data/raw/linkers/hicpxt_ea.parquet" in section
 
 

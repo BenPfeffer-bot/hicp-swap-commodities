@@ -135,6 +135,23 @@ def test_carry_counts_a_coupon_paid_before_the_horizon():
     assert prix == pytest.approx(0.5 * ((coupon - s).days / 365 + (h - coupon).days / 366))
 
 
+@pytest.mark.parametrize("trade, s, h, coupon", [
+    ("2021-03-29", "2021-03-31", "2021-04-30", 0.0),                       # anniversaire du 15/04/2021 : rien n'est payé
+    ("2022-03-28", "2022-03-30", "2022-05-02", 0.1 * (1 + 63 / 365))])     # premier coupon, 428 jours
+def test_carry_in_the_first_coupon_period(trade, s, h, coupon):
+    # Bund€i 2033, jouissance 11/02/2021. Indice constant, financement à 10 % : un coupon faux déplace le portage.
+    fix = pd.Series(100.0, index=pd.date_range("2020-10-01", "2022-04-01", freq="MS"))
+    _, prix, horizon = D.carry(I33, pd.Timestamp(trade), 98.0, 10.0, fix)
+    s, h = pd.Timestamp(s), pd.Timestamp(h)
+    dated, turn, paid = (pd.Timestamp(d) for d in ("2021-02-11", "2021-04-15", "2022-04-15"))
+    if coupon:
+        at_s, at_h = 0.1 * (63 + (s - turn).days) / 365, 0.1 * (h - paid).days / 365
+    else:
+        at_s, at_h = 0.1 * (s - dated).days / 365, 0.1 * (h - dated).days / 365
+    expected = 98 + at_h + coupon * (1 + 0.1 * (h - paid).days / 360) - (98 + at_s) * (1 + 0.1 * (h - s).days / 360)
+    assert horizon == h and prix == pytest.approx(expected, abs=1e-9)
+
+
 def test_stale_source_shows_the_alert_and_the_last_date(raw, fixings):
     old = {**raw, "linkers": raw["linkers"][raw["linkers"]["date"] <= "2026-12-16"]}
     t = D.sheet(MORNING, old, fixings)

@@ -72,6 +72,12 @@ def test_terms_match_what_breakeven_hardcodes():
         assert (t["maturity_date"], Decimal(t["coupon_percent"])) == (terms["maturity"], Decimal(str(terms["coupon"])))
 
 
+def test_accrual_dates_match_the_issuer_terms():
+    for isin, terms in B.BONDS.items():
+        t = tomllib.loads((IICE / "instruments" / f"{isin}.toml").read_text())
+        assert (t["dated_date"], t["first_coupon_date"]) == (terms["dated"], terms["first_coupon"])
+
+
 def test_breakeven_reference_index_matches_every_published_ratio():
     n, bad = gaps()
     assert not bad, f"{len(bad)} écarts sur {n} : {bad[:10]}"
