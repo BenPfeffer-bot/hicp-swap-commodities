@@ -707,13 +707,15 @@ def _lag_windows(hicp: pd.Series, first: pd.DataFrame) -> dict[pd.Timestamp, tup
     """Full five-year windows and the last publication day of their 61 levels."""
     from src import zc_curve as Z
 
-    strict = Z.load_fixings(Z.FIXINGS, strict=True)
     windows = {}
     for last in first.index:
         months = pd.date_range(last - pd.DateOffset(years=_SEASONAL_YEARS), last, freq="MS")
         days = first["day"].reindex(months)
-        if days.notna().all() and strict.reindex(months).notna().all() and hicp.reindex(months).notna().all():
-            windows[last] = seasonal_logs(strict, last), days.max()
+        if days.notna().all() and hicp.reindex(months).notna().all():
+            # Published levels when one base covers the window; the splice needs the 2025 average, known only later.
+            one_base = first["base"].reindex(months).nunique() == 1
+            levels = first["value"] if one_base else Z.load_fixings(Z.FIXINGS, strict=True)
+            windows[last] = seasonal_logs(levels, last), days.max()
     return windows
 
 
@@ -758,8 +760,9 @@ def bond_level(raw: dict[str, pd.DataFrame],
                      "b_raw": b_raw, "b_lag": b_lag, "b_sa": b_sa, "b_ecb_sa": b_ecb_sa, "delta_y": delta})
         if lag_control:
             window = windows.get(L)
-            rows[-1]["b_lag_control"] = (adjust(b_raw, s, mat, d, hicp, window[0], known, first)[1]
-                                          if window and window[1] < d.date() else np.nan)
+            rows[-1]["b_sa_control"], rows[-1]["b_lag_control"] = (
+                adjust(b_raw, s, mat, d, hicp, window[0], known, first)[:2]
+                if window and window[1] < d.date() else (np.nan, np.nan))
     return pd.DataFrame(rows)
 
 
