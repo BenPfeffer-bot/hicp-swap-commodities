@@ -29,7 +29,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from src.panel import target_holidays
+from src.data_macro import target_holidays
 from src.schema import BREAKEVEN, check_frame
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -482,13 +482,11 @@ def bbk_zero(p: np.ndarray, m: np.ndarray) -> np.ndarray:
     return 100 * np.log1p(svensson(p, m) / 100)
 
 
-# jusqu'à l'échéance la plus lointaine, plus une année de marge de règlement
-_TARGET_DAY = pd.offsets.CustomBusinessDay(
-    holidays=target_holidays(y1=max(int(b["maturity"][:4]) for b in BONDS.values()) + 1))
+_TARGET_DAY = pd.offsets.CustomBusinessDay(holidays=target_holidays())
 
 
 def _settle(d: pd.Timestamp) -> pd.Timestamp:
-    """Règlement T+2 (T+3 avant 2014-10-06) en jours ouvrés TARGET, le calendrier de src/panel.py."""
+    """Règlement T+2 (T+3 avant 2014-10-06) en jours ouvrés TARGET, le calendrier de src/data_macro.py."""
     return d + (3 if d.date() < T2_SWITCH.date() else 2) * _TARGET_DAY
 
 

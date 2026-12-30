@@ -20,8 +20,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from dateutil.easter import easter
 
+from src.data_macro import target_holidays
 from src.data_market import ROLL_SERIES, frozen_missing
 from src.schema import PANEL, check_frame
 
@@ -60,15 +60,6 @@ CONTROLS = {
 # ---------------------------------------------------------------------------
 # Calendrier TARGET
 # ---------------------------------------------------------------------------
-def target_holidays(y0: int = 1999, y1: int = 2035) -> list[pd.Timestamp]:
-    hol = []
-    for y in range(y0, y1 + 1):
-        e = pd.Timestamp(easter(y))
-        hol += [pd.Timestamp(y, 1, 1), e - pd.Timedelta(days=2), e + pd.Timedelta(days=1),
-                pd.Timestamp(y, 5, 1), pd.Timestamp(y, 12, 25), pd.Timestamp(y, 12, 26)]
-    return hol
-
-
 def target_days(start, end) -> pd.DatetimeIndex:
     bday = pd.offsets.CustomBusinessDay(holidays=target_holidays())
     return pd.date_range(pd.Timestamp(start), pd.Timestamp(end), freq=bday, name="date").as_unit("ns")
