@@ -87,10 +87,17 @@ def test_settlement_uses_target_calendar(trade, settle):
     assert B._settle(pd.Timestamp(trade)) == pd.Timestamp(settle)
 
 
+@pytest.mark.parametrize("trade, settle", [("2027-10-07", "2027-10-11"), ("2027-10-08", "2027-10-12"),  # derniers T+2
+                                           ("2027-10-11", "2027-10-12"), ("2027-10-12", "2027-10-13"),  # premiers T+1
+                                           ("2027-12-23", "2027-12-24"), ("2027-12-24", "2027-12-27")])
+def test_settlement_is_one_target_day_from_october_2027(trade, settle):
+    assert B._settle(pd.Timestamp(trade)) == pd.Timestamp(settle)
+
+
 def test_settlement_calendar_covers_the_longest_bond():
-    assert B._settle(pd.Timestamp("2035-12-28")) == pd.Timestamp("2036-01-02")
+    assert B._settle(pd.Timestamp("2035-12-31")) == pd.Timestamp("2036-01-02")
     last = max(pd.Timestamp(b["maturity"]) for b in B.BONDS.values())
-    assert B._settle(pd.Timestamp(last.year, 12, 28)) == pd.Timestamp(last.year + 1, 1, 2)
+    assert B._settle(pd.Timestamp(last.year, 12, 31)) == pd.Timestamp(last.year + 1, 1, 2)
 
 
 def test_target_settlement_in_next_month_never_reads_an_unpublished_fixing():

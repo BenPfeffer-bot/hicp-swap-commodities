@@ -388,6 +388,7 @@ OUT_START = "2012-03-22"                           # 1re cotation BBSSY
 SV_COLS = ["B0", "B1", "B2", "B3", "T1", "T2"]
 ECB_MAX_INCOMPLETE_DAYS = 5
 T2_SWITCH = pd.Timestamp("2014-10-06")             # Bunds : règlement T+3 avant, T+2 après (CSDR)
+T1_SWITCH = pd.Timestamp("2027-10-11")             # T+1 à partir de cette négociation (source : docs/assumptions.md)
 MIN_SETTLED_DAYS = 180
 
 
@@ -486,8 +487,8 @@ _TARGET_DAY = pd.offsets.CustomBusinessDay(holidays=target_holidays())
 
 
 def _settle(d: pd.Timestamp) -> pd.Timestamp:
-    """Règlement T+2 (T+3 avant 2014-10-06) en jours ouvrés TARGET, le calendrier de src/data_macro.py."""
-    return d + (3 if d.date() < T2_SWITCH.date() else 2) * _TARGET_DAY
+    """Règlement T+2 (T+3 avant 2014-10-06, T+1 à partir du 2027-10-11) en jours ouvrés TARGET."""
+    return d + (3 if d.date() < T2_SWITCH.date() else 2 if d.date() < T1_SWITCH.date() else 1) * _TARGET_DAY
 
 
 def _schedule(settle: pd.Timestamp, maturity: pd.Timestamp) -> tuple[list[pd.Timestamp], pd.Timestamp]:
