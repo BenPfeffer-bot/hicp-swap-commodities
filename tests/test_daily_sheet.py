@@ -494,3 +494,110 @@ def test_pillar_note_uses_the_last_day_with_complete_levels(raw, fixings, monkey
     assert pillar["date"] == pd.Timestamp("2026-12-18", tz=D.PARIS)
     assert np.isfinite(pillar["valeur"])
     assert UNCHECKED not in pillar["mention"]
+
+
+# ---------------------------------------------------------------- portage au changement de base du 02/03/2026
+def published_ratios() -> pd.Series:
+    """Coefficients d'indexation publiés par la Finanzagentur, par (isin, date) ; la même valeur dans les deux bases le 01/03/2026."""
+    g = pd.concat([pd.read_csv(p, parse_dates=["date"]) for p in sorted((D.Z.VENDOR / "iice" / "golden").rglob("*.csv"))])
+    return g[g["quantity"] == "index_ratio"].groupby(["instrument_id", "date"])["expected"].first()
+
+
+def settle_and_horizon(trade: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
+    s = B._settle(trade)
+    return s, B._TARGET_DAY.rollforward(s + pd.DateOffset(months=1))
+
+
+@pytest.mark.parametrize("first, last, coupons", [
+    ("2026-01-02", "2026-01-23", 0),    # règlement et horizon avant le 02/03
+    ("2026-01-26", "2026-02-25", 0),    # à cheval
+    ("2026-02-26", "2026-11-26", 20),   # règlement à partir du 02/03 ; coupon du 15/04 entre règlement et horizon
+])
+def test_carry_indexation_matches_the_published_ratios(first, last, coupons):
+    published = published_ratios()
+    new, old = D.issuer_fixings(D.published_fixings(MORNING)[1], MORNING)
+    rebased, coupon = pd.Timestamp("2026-03-02"), pd.Timestamp("2026-04-15")
+    gaps, n_coupons = {}, 0
+    for trade in pd.date_range(first, last, freq=B._TARGET_DAY):
+        s, h = settle_and_horizon(trade)
+        assert ((s < rebased), (h < rebased)) == {"2026-01-02": (True, True), "2026-01-26": (True, False), "2026-02-26": (False, False)}[first]
+        for isin in (I30, I33, I46):
+            # Financement nul : prix = (P + AI(h))·R(h) + coupon·R(15/04) − (P + AI(s)). Deux prix P donnent R(h), puis R(15/04).
+            low, high = (D.carry(isin, trade, p, 0.0, new, old)[1] for p in (90.0, 110.0))
+            at_h = 1 + (high - low) / 20
+            gaps[isin, trade, "horizon"] = at_h - published[isin, h] / published[isin, s]
+            paid = low - (90 + B._bond_cf(isin, h)[2]) * at_h + 90 + B._bond_cf(isin, s)[2]
+            if s < coupon <= h:
+                n_coupons += 1
+                gaps[isin, trade, "coupon"] = paid / B.BONDS[isin]["coupon"] - published[isin, coupon] / published[isin, s]
+            else:
+                assert paid == pytest.approx(0, abs=1e-9)
+    bad = {k: v for k, v in gaps.items() if abs(v) > 2e-5}
+    assert not bad, f"{len(bad)} écarts sur {len(gaps)}, au plus {max(map(abs, bad.values())):.1e}"
+    assert n_coupons == 3 * coupons
+
+
+@pytest.mark.parametrize("asof, last", [("2026-02-26T09:00", "2026-02-25"), ("2026-03-19T09:00", "2026-03-18")])
+def test_sheet_carry_follows_the_published_ratios(asof, last):
+    data, trade, published = make_raw(last), pd.Timestamp(last), published_ratios()
+    s, h = settle_and_horizon(trade)
+    r = row(D.sheet(D.parse_asof(asof), data), I30, "portage 1 mois")
+    p = data["linkers"].query("item == 'KCP' and isin == @I30 and date == @trade")["value"].iloc[0]
+    paid = (p + B._bond_cf(I30, s)[2]) * (1 + 0.024 * (h - s).days / 360)
+    expected = (p + B._bond_cf(I30, h)[2]) * published[I30, h] / published[I30, s] - paid
+    coupon = pd.Timestamp("2026-04-15")
+    if s < coupon <= h:
+        expected += 0.5 * published[I30, coupon] / published[I30, s] * (1 + 0.024 * (h - coupon).days / 360)
+    # 2e-5 d'indexation sur 100 de nominal, plus l'arrondi d'affichage.
+    assert float(r["mention"].split("en prix ")[1].split(",")[0]) == pytest.approx(expected, abs=0.0025)
+
+
+def test_carry_waits_for_the_first_fixing_in_the_new_base():
+    # Janvier 2026 paraît le 25/02 à 11 h ; règlement 26/02, horizon 26/03, qui lit décembre et janvier en base 2025.
+    data = make_raw("2026-02-24")
+    before, after = (row(D.sheet(D.parse_asof(f"2026-02-25T{hour}"), data), I30, "portage 1 mois") for hour in ("10:59", "11:00"))
+    assert np.isnan(before["valeur"]) and "vide : fixing 2026-01 pas encore publié" in before["mention"]
+    assert np.isfinite(after["valeur"])
+
+
+@pytest.mark.parametrize("trade, on_main", [("2026-01-21", -2.048548), ("2026-11-20", None)])
+def test_carry_with_one_series_in_one_base_is_unchanged(trade, on_main):
+    # Cinq arguments : avant le raccord (mois lus : octobre à décembre 2025) ou après, la série n'a qu'une base.
+    d = pd.Timestamp(trade)
+    asof = (d + B._TARGET_DAY + pd.Timedelta(hours=9)).tz_localize(D.PARIS) if on_main else MORNING
+    fix, origin = D.published_fixings(asof)
+    got = D.carry(I30, d, 98.0, 2.4, fix)
+    if on_main:
+        assert got[0] == pytest.approx(on_main, abs=1e-6)
+    assert got[:2] == pytest.approx(D.carry(I30, d, 98.0, 2.4, *D.issuer_fixings(origin, asof))[:2], abs=1e-9)
+
+
+@pytest.mark.parametrize("trade", ["2026-01-26", "2026-02-25", "2026-02-26", "2026-03-18", "2026-03-27"])
+def test_carry_refuses_one_series_across_the_join(trade):
+    fix = D.published_fixings(MORNING)[0]
+    with pytest.raises(ValueError, match="issuer_fixings"):
+        D.carry(I30, pd.Timestamp(trade), 98.0, 2.4, fix)
+    with pytest.raises(KeyError):  # un fixing absent reste une KeyError(mois)
+        D.carry(I30, pd.Timestamp(trade), 98.0, 2.4, fix[:"2025-12"])
+
+
+def december_in_the_new_base(path, value="100.61", published_on=""):
+    line = "HICPXT_EA,2025-12,2025=100,{},final,0,EUROSTAT,{},"
+    text = D.Z.FIXINGS.read_text()
+    assert text.count(line.format("100.61", "")) == 1
+    path.write_text(text.replace(line.format("100.61", ""), line.format(value, published_on)))
+    return path
+
+
+def test_carry_waits_for_the_release_of_december_in_the_new_base(tmp_path):
+    path = december_in_the_new_base(tmp_path / "f.csv", published_on="2026-02-25T11:00:00Z")  # midi à Paris
+    data = make_raw("2026-02-24")
+    early, noon = (row(D.sheet(D.parse_asof(f"2026-02-25T{h}"), data, path), I30, "portage 1 mois") for h in ("11:00", "12:00"))
+    assert np.isnan(early["valeur"]) and "vide : fixing 2025-12 indisponible dans la base de l'émetteur" in early["mention"]
+    assert np.isfinite(noon["valeur"])
+
+
+def test_carry_is_empty_when_december_has_no_value_in_the_new_base(tmp_path):
+    path = december_in_the_new_base(tmp_path / "f.csv", value="")
+    r = row(D.sheet(D.parse_asof("2026-02-26T09:00"), make_raw("2026-02-25"), path), I30, "portage 1 mois")
+    assert np.isnan(r["valeur"]) and "vide : fixing 2025-12 indisponible dans la base de l'émetteur" in r["mention"]
