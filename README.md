@@ -2,7 +2,7 @@
 
 Comment l'inflation implicite euro réagit aux commodités et aux publications macro, puis tentative de prévision par machine learning.
 
-La cible visée est le swap HICPxT zéro-coupon 1y. Sans données sous licence, le projet reconstruit un **point mort d'inflation allemand 10y** (5y en exploratoire) à partir de sources publiques : Bund€i de la Bundesbank contre la courbe nominale Svensson. Le pipeline accepte une autre cible via `--target`.
+La cible visée est le swap HICPxT zéro-coupon 1y. Sans données sous licence, le projet reconstruit un **point mort d'inflation allemand 10y** (5y en exploratoire) à partir de sources publiques : Bund€i de la Bundesbank contre la courbe nominale Svensson. Seul le ML, gelé, accepte une autre cible via `--target`.
 
 Les taux nominaux (courbe Bund et spreads pays, valeur relative Bund, futures, adjudications) sont hors du périmètre de ce dépôt depuis le 2026-12-14. La courbe nominale Bund du point mort reste dans `src/breakeven.py`.
 
@@ -22,15 +22,15 @@ Détails : `reports/stats/summary_v2.md`, `reports/ml/summary_v2.md`, hypothèse
 ```bash
 uv sync
 cp .env.example .env              # puis renseigner FRED_API_KEY (clé gratuite sur fred.stlouisfed.org)
-scripts/reproduce.sh              # fetch → panel → stats → ML → tests, dans l'ordre
+scripts/reproduce.sh              # fetch → panel → stats → tests, dans l'ordre
 scripts/reproduce.sh --from panel # repart des données déjà en cache
 ```
 
-Le script s'arrête à la première erreur. Les étapes et leurs commandes sont listées dans `scripts/reproduce.sh`. Sans `data/`, `uv run pytest -q` saute les tests qui lisent les sorties du pipeline (marqueur `data`) ; `-m "not slow"` écarte ceux qui reconstruisent le panel.
+Le script s'arrête à la première erreur. Les étapes et leurs commandes sont listées dans `scripts/reproduce.sh`. Les commandes `python -m …` citées plus bas et dans `docs/` se lancent avec `uv run` devant ; `breakeven build` et `data_macro fetch` abrègent `uv run python -m src.breakeven build` et `uv run python -m src.data_macro fetch`. Sans `data/`, `uv run pytest -q` saute les tests qui lisent les sorties du pipeline (marqueur `data`) ; `-m "not slow"` écarte ceux qui reconstruisent le panel.
 
 Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se retéléchargent depuis FRED, la BCE, Eurostat et la Bundesbank, chacun sous ses propres conditions d'utilisation, sauf cinq séries figées.
 
-**Séries figées** : les futures Brent, TTF, blé, cuivre et or (`brent_futures`, `ttf`, `wheat`, `copper`, `gold`) viennent de Yahoo Finance, dont les conditions interdisent la collecte automatique. Depuis le 2026-12-23, le projet ne les télécharge plus : l'étude garde les fichiers déjà collectés, arrêtés au 2026-11-27, et ils ne sont pas redistribués. Un clone neuf ne peut donc pas refaire le panel ni les statistiques à l'identique : `scripts/reproduce.sh` télécharge les autres séries de marché, puis s'arrête en nommant les fichiers absents. Pour aller plus loin, il faut fournir ses propres fichiers `data/raw/market/<série>.parquet` (colonnes `date, series, value, source`) ; les chiffres pourront différer de ceux publiés. Le point mort, lui, se reconstruit sans ces séries : `scripts/reproduce.sh --from macro` le construit, puis s'arrête à l'étape `panel`.
+**Séries figées** : les futures Brent, TTF, blé, cuivre et or (`brent_futures`, `ttf`, `wheat`, `copper`, `gold`) viennent de Yahoo Finance, dont les conditions interdisent la collecte automatique. Depuis le 2026-12-23, le projet ne les télécharge plus : l'étude garde les fichiers déjà collectés, arrêtés au 2026-11-27, et ils ne sont pas redistribués. Un clone neuf ne peut donc pas refaire le panel ni les statistiques à l'identique : `scripts/reproduce.sh` télécharge les autres séries de marché, puis s'arrête en nommant les fichiers absents. Pour aller plus loin, il faut fournir ses propres fichiers `data/raw/market/<série>.parquet` (colonnes `date, series, value, source`) ; les chiffres pourront différer de ceux publiés. Le point mort, lui, se reconstruit sans ces séries ni clé FRED : `uv run python -m src.breakeven fetch && uv run python -m src.breakeven build`. `scripts/reproduce.sh --from macro` le construit aussi, mais demande la clé FRED et lance ensuite la collecte des flashs, soumise au quota d'Eurostat : il s'arrête là si Eurostat refuse l'accès, sinon au plus tard à l'étape `panel`, faute des séries figées.
 
 `breakeven build` écrit aussi `data/snapshots/breakeven_observations.csv`, le `be_zc` en table longue d'observations (colonnes `series_id, ref_period, value, available_at` d'`inflation_model.observations`, plus `source_key`, `vintage` = date du dernier fetch, `sha256` des entrées brutes), et son entrée dans `data/snapshots/SOURCES.toml` (commit, sha256 du CSV). `available_at` est en UTC avec fuseau, comme dans `inflation_model`, dont le lecteur prend ce CSV tel quel. Un repo voisin recopie le CSV et vérifie ce sha256.
 
@@ -40,7 +40,7 @@ Les données brutes et traitées (`data/`) ne sont pas versionnées : elles se r
 
 `python -m src.daily_sheet --refresh` télécharge les sources et imprime la fiche inflation du matin : points morts et signal, portage à un mois de chaque Bund€i, saisonnalité, prochains fixings. Chaque ligne porte sa date et sa source, et dit si la source est en retard. `--asof AAAA-MM-JJ[THH:MM]` (heure de Paris) refait la fiche d'une date passée avec ce qui était paru alors. Conventions : `docs/assumptions.md`, « Fiche du matin ».
 
-`python -m src.official_releases fetch [--month AAAA-MM]` lit l'IPCH flash et définitif de DE, ES, FR et IT chez Eurostat, l'INSEE, l'INE et l'Istat, et écrit `data/processed/official_releases.csv` : valeur, stade, source, heure de publication UTC. `python -m src.official_releases compare` (après `data_macro fetch`) affiche les écarts au flash et au cache du pipeline, et dit si le mois est dans le CPI US. Sans `--month`, le mois passe au suivant dès que le flash zone euro a pu paraître (un jour ouvré avant la date de règle). Sortie 1 si une source est injoignable ou a changé de format, 2 pour un mois antérieur à 2026-01, 3 si une valeur n'est pas encore publiée. Limites par source : `docs/assumptions.md`, « IPCH officiel par pays ».
+`python -m src.official_releases fetch [--month AAAA-MM]` lit l'IPCH flash et définitif de DE, ES, FR et IT chez Eurostat, l'INSEE, l'INE et l'Istat, et écrit `data/processed/official_releases.csv` : valeur, stade, source, heure de publication UTC. `python -m src.official_releases compare` (après ce `fetch` et `data_macro fetch`) affiche les écarts au flash et au cache du pipeline, et dit si le mois est dans le CPI US. Sans `--month`, le mois passe au suivant dès que le flash zone euro a pu paraître (un jour ouvré avant la date de règle). Sortie 1 si une source est injoignable ou a changé de format, 2 pour un mois antérieur à 2026-01, 3 si une valeur n'est pas encore publiée. Limites par source : `docs/assumptions.md`, « IPCH officiel par pays ».
 
 ## ML gelé (décision D7, 2026-12-11)
 
