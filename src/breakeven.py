@@ -534,7 +534,8 @@ def spread_to_nominal(isin: str, settle: pd.Timestamp, clean: float, zero, sv: n
     """Point mort continu b (%) tel que prix réel sale = Σ CF_k exp(-(z_n(t_k) - b) t_k).
 
     z_n = zero(sv, ·) : courbe nominale ZC continue (`bbk_zero` pour la Bundesbank, `svensson` pour la
-    BCE) lue à la date de négociation, maturités mesurées depuis la négociation (décalage de 2-3 jours de règlement négligeable).
+    BCE) lue à la date de négociation, à la maturité comptée depuis la négociation, mais appliquée au temps t_k compté
+    depuis le règlement. Taille de cette approximation : docs/assumptions.md, « Valeur relative Bund€i ».
     Hypothèse : point mort plat sur la vie du titre (un seul paramètre par titre).
     """
     from scipy.optimize import brentq
